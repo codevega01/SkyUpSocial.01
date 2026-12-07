@@ -1,0 +1,37 @@
+{
+  "artboards": [
+    {
+      "file": "Main.dc.html",
+      "x": 0,
+      "y": 0,
+      "w": 1360,
+      "h": 900,
+      "title": "Create post",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    {
+      "file": "Compose.dc.html",
+      "x": 0,
+      "y": 1020,
+      "w": 1360,
+      "h": 900,
+      "title": "Posts and accounts",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    {
+      "file": "Settings.dc.html",
+      "x": 0,
+      "y": 2040,
+      "w": 1360,
+      "h": 900,
+      "title": "Settings",
+      "expand": "fill",
+      "is_interactive": true
+    }
+  ],
+  "launch": {
+    "view": "canvas"
+  }
+}
