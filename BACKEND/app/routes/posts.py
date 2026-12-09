@@ -1,46 +1,59 @@
 from datetime import datetime, timezone
-from uuid import UUID, uuid4
+from uuid import UUID
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
+from app.models import Post
 from app.schemas import PostRecord, PostStatusUpdate, PostSubmission
+from database.session import get_db
 
 
 router = APIRouter(prefix="/api/posts", tags=["posts"])
-posts: dict[UUID, PostRecord] = {}
 
 
 @router.post("", response_model=PostRecord, status_code=201)
-def create_post(submission: PostSubmission) -> PostRecord:
-    post = PostRecord(
+def create_post(
+    submission: PostSubmission,
+    db: Session = Depends(get_db),
+) -> Post:
+    post = Post(
         **submission.model_dump(),
-        id=uuid4(),
         status="pending_approval",
         created_at=datetime.now(timezone.utc),
     )
-    posts[post.id] = post
+    db.add(post)
+    db.commit()
+    db.refresh(post)
     return post
 
 
 @router.get("", response_model=list[PostRecord])
-def list_posts() -> list[PostRecord]:
-    return sorted(posts.values(), key=lambda post: post.created_at, reverse=True)
+def list_posts(db: Session = Depends(get_db)) -> list[Post]:
+    statement = select(Post).order_by(Post.created_at.desc())
+    return list(db.scalars(statement).all())
 
 
 @router.get("/{post_id}", response_model=PostRecord)
-def get_post(post_id: UUID) -> PostRecord:
-    post = posts.get(post_id)
+def get_post(post_id: UUID, db: Session = Depends(get_db)) -> Post:
+    post = db.get(Post, post_id)
     if post is None:
         raise HTTPException(status_code=404, detail="Post not found.")
     return post
 
 
 @router.patch("/{post_id}/status", response_model=PostRecord)
-def update_post_status(post_id: UUID, update: PostStatusUpdate) -> PostRecord:
-    post = posts.get(post_id)
+def update_post_status(
+    post_id: UUID,
+    update: PostStatusUpdate,
+    db: Session = Depends(get_db),
+) -> Post:
+    post = db.get(Post, post_id)
     if post is None:
         raise HTTPException(status_code=404, detail="Post not found.")
 
-    updated_post = post.model_copy(update={"status": update.status})
-    posts[post_id] = updated_post
-    return updated_post
+    post.status = update.status
+    db.commit()
+    db.refresh(post)
+    return post

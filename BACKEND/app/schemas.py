@@ -1,8 +1,8 @@
-from datetime import datetime
+﻿from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 Platform = Literal[
@@ -38,6 +38,9 @@ class PostStatusUpdate(BaseModel):
 
 
 class PostRecord(PostSubmission):
+    model_config = ConfigDict(from_attributes=True)
+
     id: UUID
     status: PostStatus
     created_at: datetime
+

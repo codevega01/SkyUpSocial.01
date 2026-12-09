@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from database.session import Base, engine  # loads .env and builds the engine
 
 # Import every models module here so its tables register on Base.metadata:
-# from app import models  # noqa: F401
+from app import models  # noqa: F401
 
 config = context.config
 if config.config_file_name is not None:
@@ -45,3 +45,4 @@ if context.is_offline_mode():
     run_migrations_offline()
 else:
     run_migrations_online()
+

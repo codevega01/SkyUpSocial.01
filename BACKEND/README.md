@@ -1,34 +1,45 @@
 # SKYUPSOCIAL backend
 
-FastAPI starter API for post submissions and approval status.
+FastAPI API for post submissions and approval status, backed by PostgreSQL.
 
-## Layout
+## Local setup
 
-- `app/main.py` creates the FastAPI application and configures middleware.
-- `app/routes/posts.py` contains post endpoints and the in-memory store.
-- `app/schemas.py` defines request and response models.
-- `requirements.txt` lists backend dependencies.
+1. Copy `.env.example` to `.env` and set a local database password. Keep `.env`
+   private; it contains credentials.
+2. Start PostgreSQL from this directory:
 
-## Run locally
+   ```powershell
+   docker compose up -d db
+   ```
 
-```powershell
-cd BACKEND
-py -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-uvicorn app.main:app --reload
-```
+3. Create and activate a Python environment, then install dependencies:
 
-The API listens at `http://127.0.0.1:8000`. Interactive API docs are available
-at `http://127.0.0.1:8000/docs`.
+   ```powershell
+   py -m venv .venv
+   .\.venv\Scripts\Activate.ps1
+   pip install -r requirements.txt
+   ```
+
+4. Apply the database migrations and start the API:
+
+   ```powershell
+   alembic upgrade head
+   uvicorn app.main:app --reload
+   ```
+
+The API listens at `http://127.0.0.1:8000`; interactive docs are at
+`http://127.0.0.1:8000/docs`. Serve `FRONTEND/` on port 5500 as described in
+the repository README. Submitted posts are stored in PostgreSQL and survive API
+restarts.
 
 ## Endpoints
 
 - `GET /api/health` — health check
 - `POST /api/posts` — submit a post for approval
-- `GET /api/posts` — list submitted posts
+- `GET /api/posts` — list submitted posts, newest first
 - `GET /api/posts/{post_id}` — get one post
 - `PATCH /api/posts/{post_id}/status` — set a post to `approved`, `rejected`,
   or `posted`
 
-Posts are held in memory for this starter and are cleared when the API restarts.
+The current post table permits nullable tenant and creator IDs until
+authentication and tenant assignment are implemented.
