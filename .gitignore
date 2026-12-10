@@ -8,9 +8,11 @@ __pycache__/
 .env
 .env.*
 !.env.example
+!.env.production.example
 
 # Editor and operating system files
 .vscode/
 .idea/
 .DS_Store
+BACKEND/uploads/
 Thumbs.db

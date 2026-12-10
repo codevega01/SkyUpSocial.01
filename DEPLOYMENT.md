@@ -1,0 +1,91 @@
+# SKYUPSOCIAL pilot deployment
+
+This is a single-VPS pilot deployment, not a horizontally scaled production design.
+It uses Docker Compose, Caddy-managed HTTPS, a private PostgreSQL service, one API
+process (including auth throttling), one publishing worker, and persistent upload and
+database volumes.
+
+## Before the first deploy
+
+Use a supported Linux VPS with Docker Engine and the Compose plugin. Point the domain
+and any needed subdomain at the VPS public IP. Allow inbound TCP 80 and 443 (and UDP
+443 for HTTP/3); do not expose PostgreSQL or port 8000 in the VPS firewall. Keep SSH
+restricted to your administration IPs. Ensure the VPS has enough disk for uploads,
+PostgreSQL, and backups.
+
+From the repository root, copy `.env.production.example` to `.env.production`. Set
+the domain, operations email, and every secret. Generate fresh values on the VPS:
+
+```sh
+openssl rand -hex 32       # POSTGRES_PASSWORD (hex is URL-safe)
+openssl rand -hex 48       # JWT_SECRET
+openssl rand -hex 32       # MEDIA_SIGNING_SECRET
+openssl rand -hex 24       # REGISTRATION_INVITE_CODE
+```
+
+Generate `TOKEN_ENCRYPTION_KEY` as a URL-safe base64 encoding of 32 random bytes.
+This OpenSSL command prints a valid Fernet key:
+
+```sh
+openssl rand -base64 32 | tr '+/' '-_'
+```
+
+Put the same database password in `POSTGRES_PASSWORD` and in `DATABASE_URL`; keep
+the URL-safe hex password unescaped. Set `PUBLIC_DOMAIN`, `CADDY_EMAIL`, and
+`ALLOWED_HOSTS` to your real domain. `CORS_ORIGINS`, `FRONTEND_URL`, and
+`PUBLIC_API_BASE_URL` must use that domain over HTTPS. Never commit or send
+`.env.production` to anyone.
+Set the file permissions to owner-only (`chmod 600 .env.production`) and encrypt the
+VPS disks or the persisted volumes at the host layer where available.
+
+The production API refuses to start when critical secrets, HTTPS URLs, allowed
+hosts, or the pilot invite code are missing or invalid. Account creation requires
+the invite code. Give it only to pilot participants through a separate channel.
+
+## Start the pilot
+
+Back up any existing database before applying migrations. From the repository root:
+
+```sh
+docker compose --env-file .env.production -f docker-compose.production.yml up -d db
+docker compose --env-file .env.production -f docker-compose.production.yml --profile tools run --rm migrate
+docker compose --env-file .env.production -f docker-compose.production.yml up --build -d
+```
+
+Caddy obtains and renews HTTPS certificates after DNS points to the VPS and ports 80
+and 443 are reachable. Open `https://YOUR_DOMAIN/Auth.dc.html`; API readiness is at
+`https://YOUR_DOMAIN/api/ready`. API docs are disabled in production. Register the
+provider callback URLs from `.env.production` exactly in each social platform's
+developer console. Social providers may require their own app review and credentials.
+
+## Backups and updates
+
+Back up PostgreSQL and the `skyupsocial_prod_media` volume together on a regular
+schedule with `scripts/backup-pilot.sh`, encrypt backups off-host, and periodically
+test a restore. Schedule that script with cron or your VPS backup scheduler. Keep the
+`skyupsocial_prod_caddy_data` volume so certificate state persists. Before an update,
+take a backup, deploy the new image, run the migration command above, then recreate
+the services:
+
+```sh
+docker compose --env-file .env.production -f docker-compose.production.yml up --build -d
+```
+
+Monitor container health, disk space, and worker logs. If the database volume or
+media volume is lost, post records or uploaded content may be unrecoverable.
+
+## Pilot limitations
+
+- Keep one API process and one worker for this stack; the auth throttle is in-memory
+  and is not shared between replicas.
+- X and LinkedIn publish text only. TikTok sends video to the account inbox for the
+  user to finish in TikTok. WhatsApp Status is a manual share flow.
+- Provider refresh tokens are used where providers grant them; Meta Page tokens or
+  provider grants that cannot be refreshed require account reconnection.
+- Local media volumes are persistent but not an object-storage service. Back them
+  up and monitor free space.
+- There is no managed email delivery, audit log, support workflow, or multi-region
+  failover in this pilot package.
+- The exported design runtime compiles its embedded page logic dynamically. The
+  pilot Content Security Policy therefore permits inline scripts and `eval`; replace
+  that runtime with a compiled frontend before a broader public launch.
