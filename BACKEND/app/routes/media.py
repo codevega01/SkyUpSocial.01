@@ -7,9 +7,13 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from fastapi.responses import FileResponse
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from app.auth import AuthIdentity, get_identity
+from app.models import Post
 from app.storage import media_directory, tenant_media_path
+from database.session import get_db
 
 
 router = APIRouter(prefix="/api/media", tags=["media"])
@@ -91,6 +95,24 @@ def get_media(
     return FileResponse(path)
 
 
+@router.delete("/{tenant_id}/{stored_name}", status_code=204)
+def delete_media(
+    tenant_id: str,
+    stored_name: str,
+    identity: AuthIdentity = Depends(get_identity),
+    db: Session = Depends(get_db),
+) -> None:
+    if tenant_id != str(identity.tenant_id):
+        raise HTTPException(status_code=403, detail="Media belongs to another tenant.")
+    media_url = f"/api/media/{tenant_id}/{stored_name}"
+    in_use = db.scalar(select(Post).where(Post.media_url == media_url).limit(1))
+    if in_use is not None:
+        raise HTTPException(status_code=409, detail="Media is attached to an existing post.")
+    path = tenant_media_path(tenant_id, stored_name)
+    if path is not None:
+        path.unlink(missing_ok=True)
+
+
 @router.get("/public/{tenant_id}/{stored_name}")
 def get_public_media(
     tenant_id: str,
@@ -108,3 +130,21 @@ def get_public_media(
     if path is None:
         raise HTTPException(status_code=404, detail="Media not found.")
     return FileResponse(path)
+
+
+@router.delete("/{tenant_id}/{stored_name}", status_code=204)
+def delete_media(
+    tenant_id: str,
+    stored_name: str,
+    identity: AuthIdentity = Depends(get_identity),
+    db: Session = Depends(get_db),
+) -> None:
+    if tenant_id != str(identity.tenant_id):
+        raise HTTPException(status_code=403, detail="Media belongs to another tenant.")
+    media_url = f"/api/media/{tenant_id}/{stored_name}"
+    in_use = db.scalar(select(Post).where(Post.media_url == media_url).limit(1))
+    if in_use is not None:
+        raise HTTPException(status_code=409, detail="Media is attached to an existing post.")
+    path = tenant_media_path(tenant_id, stored_name)
+    if path is not None:
+        path.unlink(missing_ok=True)

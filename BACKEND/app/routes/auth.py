@@ -3,11 +3,19 @@ import os
 import re
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.auth import AuthIdentity, create_access_token, get_identity, hash_password, verify_password
+from app.auth import (
+    SESSION_COOKIE_NAME,
+    AuthIdentity,
+    create_access_token,
+    get_identity,
+    hash_password,
+    verify_password,
+)
+from app.config import is_production
 from app.models import Membership, Tenant, User
 from app.schemas import AuthResponse, LoginRequest, RegisterRequest, TenantSummary, UserSummary
 from database.session import get_db
@@ -27,17 +35,38 @@ def tenant_slug(name: str) -> str:
     return slug or f"tenant-{uuid4().hex[:8]}"
 
 
-def auth_response(user: User, tenant: Tenant, role: str) -> AuthResponse:
+def set_session_cookie(response: Response, access_token: str) -> None:
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=access_token,
+        httponly=True,
+        samesite="lax",
+        secure=is_production(),
+        max_age=60 * 60 * 8,
+        path="/",
+    )
+
+
+def auth_response(
+    user: User, tenant: Tenant, role: str, response: Response | None = None
+) -> AuthResponse:
     identity = AuthIdentity(user_id=user.id, tenant_id=tenant.id, role=role)
+    access_token = create_access_token(identity)
+    if response is not None:
+        set_session_cookie(response, access_token)
     return AuthResponse(
-        access_token=create_access_token(identity),
+        access_token=access_token,
         user=UserSummary(id=user.id, email=user.email),
         tenant=TenantSummary(id=tenant.id, name=tenant.name, slug=tenant.slug, role=role),
     )
 
 
 @router.post("/register", response_model=AuthResponse, status_code=201)
-def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> AuthResponse:
+def register(
+    payload: RegisterRequest,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> AuthResponse:
     invite_code = os.getenv("REGISTRATION_INVITE_CODE")
     if invite_code and not hmac.compare_digest(payload.invite_code or "", invite_code):
         raise HTTPException(status_code=403, detail="A valid pilot invite code is required.")
@@ -62,11 +91,15 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> AuthRes
     db.refresh(user)
     db.refresh(tenant)
 
-    return auth_response(user, tenant, "owner")
+    return auth_response(user, tenant, "owner", response=response)
 
 
 @router.post("/login", response_model=AuthResponse)
-def login(payload: LoginRequest, db: Session = Depends(get_db)) -> AuthResponse:
+def login(
+    payload: LoginRequest,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> AuthResponse:
     email = payload.email.strip().lower()
     user = db.scalar(select(User).where(User.email == email))
     if user is None or not verify_password(payload.password, user.password_hash):
@@ -82,7 +115,12 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> AuthResponse:
     tenant = db.get(Tenant, membership.tenant_id)
     if tenant is None:
         raise HTTPException(status_code=403, detail="Tenant no longer exists.")
-    return auth_response(user, tenant, membership.role)
+    return auth_response(user, tenant, membership.role, response=response)
+
+
+@router.post("/logout", status_code=204)
+def logout(response: Response) -> None:
+    response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
 
 
 @router.get("/me", response_model=AuthResponse)

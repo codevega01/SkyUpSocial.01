@@ -27,9 +27,8 @@ FastAPI API for post submissions and approval status, backed by PostgreSQL.
    uvicorn app.main:app --reload
    ```
 
-The API listens at `http://127.0.0.1:8000`; interactive docs are at
-`http://127.0.0.1:8000/docs`. Serve `FRONTEND/` on port 5500 as described in
-the repository README. Submitted posts are stored in PostgreSQL and survive API
+The API and web UI listen at `http://127.0.0.1:8000`; interactive docs are at
+`http://127.0.0.1:8000/docs`. Submitted posts are stored in PostgreSQL and survive API
 restarts.
 
 ## Production pilot

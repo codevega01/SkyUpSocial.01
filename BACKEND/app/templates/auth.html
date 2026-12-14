@@ -1,0 +1,123 @@
+{% extends "base.html" %}
+{% block title %}SKYUPSOCIAL Sign in{% endblock %}
+{% block navbar %}{% endblock %}
+{% block main_class %}{% endblock %}
+{% block head %}
+<style>
+  .auth-wrap { min-height: 100vh; display: grid; place-items: center; padding: 24px; box-sizing: border-box; }
+  .auth-card { width: min(420px, 100%); }
+  .auth-card label { display: block; font-weight: 600; margin-top: 14px; font-size: 14px; }
+  .auth-actions { display: flex; gap: 10px; margin-top: 18px; }
+  .auth-error { color: var(--warn); min-height: 20px; margin-top: 10px; font-size: 14px; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="auth-wrap">
+  <form class="card auth-card" id="auth-form">
+    <h1>SKYUPSOCIAL</h1>
+    <p id="subtitle" style="color:var(--muted);margin:8px 0 0">Sign in to your workspace.</p>
+
+    <div id="register-fields" hidden>
+      <label for="tenant">Workspace name</label>
+      <input class="fld" id="tenant" maxlength="255" autocomplete="organization">
+
+      {% if invite_code_required %}
+      <label for="invite-code">Pilot invite code</label>
+      <input class="fld" id="invite-code" maxlength="255" autocomplete="one-time-code">
+      <p style="color:var(--muted);font-size:13px;margin:6px 0 0">Ask your pilot administrator for an invite code.</p>
+      {% endif %}
+    </div>
+
+    <label for="email">Email</label>
+    <input class="fld" id="email" type="email" maxlength="320" required autocomplete="email">
+
+    <label for="password">Password</label>
+    <input class="fld" id="password" type="password" minlength="1" maxlength="128" required autocomplete="current-password">
+
+    <div class="auth-error" id="error" role="alert"></div>
+
+    <div class="auth-actions">
+      <button class="btn p" id="submit" type="submit">Sign in</button>
+      <button class="btn" id="toggle" type="button">Create account</button>
+    </div>
+  </form>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+(() => {
+  let registering = false;
+  const inviteRequired = {{ "true" if invite_code_required else "false" }};
+  const form = document.getElementById("auth-form");
+  const registerFields = document.getElementById("register-fields");
+  const tenantInput = document.getElementById("tenant");
+  const inviteInput = document.getElementById("invite-code");
+  const passwordInput = document.getElementById("password");
+  const subtitle = document.getElementById("subtitle");
+  const errorEl = document.getElementById("error");
+  const submitBtn = document.getElementById("submit");
+  const toggleBtn = document.getElementById("toggle");
+  const inviteToken = new URLSearchParams(window.location.search).get("invite");
+
+  if (inviteToken) {
+    subtitle.textContent = "Accept your workspace invitation by choosing a password.";
+    document.getElementById("email").closest("label")?.setAttribute("hidden", "");
+    const emailLabel = document.querySelector('label[for="email"]');
+    const emailInput = document.getElementById("email");
+    if (emailLabel) emailLabel.hidden = true;
+    if (emailInput) { emailInput.hidden = true; emailInput.required = false; }
+    passwordInput.minLength = 12;
+    passwordInput.autocomplete = "new-password";
+    submitBtn.textContent = "Join workspace";
+    toggleBtn.hidden = true;
+  }
+
+  toggleBtn.addEventListener("click", () => {
+    registering = !registering;
+    registerFields.hidden = !registering;
+    tenantInput.required = registering;
+    if (inviteInput) inviteInput.required = registering && inviteRequired;
+    passwordInput.minLength = registering ? 12 : 1;
+    passwordInput.autocomplete = registering ? "new-password" : "current-password";
+    subtitle.textContent = registering
+      ? "Create a workspace and administrator account."
+      : "Sign in to your workspace.";
+    submitBtn.textContent = registering ? "Create account" : "Sign in";
+    toggleBtn.textContent = registering ? "Back to sign in" : "Create account";
+    errorEl.textContent = "";
+  });
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    submitBtn.disabled = true;
+    errorEl.textContent = "";
+    const payload = {
+      email: document.getElementById("email").value.trim(),
+      password: passwordInput.value,
+    };
+    if (registering) {
+      payload.tenant_name = tenantInput.value.trim();
+      if (inviteRequired && inviteInput) payload.invite_code = inviteInput.value.trim();
+    }
+    try {
+      if (inviteToken) {
+        await SkyApp.request("/api/workspace/accept-invite", {
+          method: "POST",
+          json: { invite_token: inviteToken, password: passwordInput.value },
+        });
+      } else {
+        await SkyApp.request("/api/auth/" + (registering ? "register" : "login"), {
+          method: "POST",
+          json: payload,
+        });
+      }
+      window.location.replace("/");
+    } catch (err) {
+      errorEl.textContent = err.message || "Authentication failed.";
+    } finally {
+      submitBtn.disabled = false;
+    }
+  });
+})();
+</script>
+{% endblock %}

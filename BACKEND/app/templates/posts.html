@@ -1,0 +1,222 @@
+{% extends "base.html" %}
+{% block title %}Posts and accounts - SKYUPSOCIAL{% endblock %}
+{% block content %}
+<h1>Posts and accounts</h1>
+
+<div class="card">
+  <h2>Connected accounts</h2>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px">
+    {% for provider in provider_cards %}
+    <div style="border:1px solid var(--line);border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:10px">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <b class="account-name"><img class="social-icon" src="/static/assets/social/{{ provider.icon }}.svg" alt="">{{ provider.name }}</b>
+        <span class="chip">{{ "Ready to connect" if provider.ready else "Not configured" }}</span>
+      </div>
+      <button type="button" class="btn connect-btn" data-connect-url="{{ provider.authorize_url }}" {% if not provider.ready %}disabled{% endif %}>
+        {{ "Connect" if provider.ready else "Configure" }}
+      </button>
+    </div>
+    {% endfor %}
+
+    {% for acc in accounts %}
+    <div style="border:1px solid var(--line);border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:10px">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <b class="account-name"><img class="social-icon" src="/static/assets/social/{{ acc.icon }}.svg" alt="">{{ acc.display_name }} - {{ acc.platform }}</b>
+        <span class="chip">Connected</span>
+      </div>
+      <button type="button" class="btn disconnect-btn" data-account-id="{{ acc.id }}">Disconnect</button>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+
+{% if integration_notice %}
+<p role="alert" style="color:var(--warn);margin:0">{{ integration_notice }}</p>
+{% endif %}
+<p id="account-error" role="alert" style="color:var(--warn);margin:0" hidden></p>
+
+<div class="card">
+  <h2 class="section-title"><img class="social-icon" src="/static/assets/social/whatsapp.svg" alt="">WhatsApp Business</h2>
+  <p style="margin:0;color:var(--muted);font-size:14px">
+    Approved statuses are marked for manual posting. Open WhatsApp on your phone to share them; WhatsApp does not expose Status publishing to this app.
+  </p>
+</div>
+
+<div class="card">
+  <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:12px">
+    <h2 style="margin:0">Recent posts</h2>
+    <div style="display:flex;flex-wrap:wrap;gap:8px">
+      {% for f_key, f_label in filters %}
+      <a href="/posts{% if f_key != 'all' %}?status={{ f_key }}{% endif %}" class="pl" aria-pressed="{{ 'true' if status_filter == f_key else 'false' }}">{{ f_label }}</a>
+      {% endfor %}
+      <a href="/posts{% if status_filter != 'all' %}?status={{ status_filter }}{% endif %}" class="btn" style="min-height:40px">Refresh</a>
+    </div>
+  </div>
+
+  <p id="post-error" role="alert" style="color:var(--warn);margin:8px 0" hidden></p>
+
+  <div style="overflow-x:auto">
+    <div style="min-width:720px;font-size:14px">
+      <div style="display:grid;grid-template-columns:2fr 2fr 1fr 1fr;gap:12px;color:var(--muted);padding:8px 0">
+        <div>Post</div>
+        <div>Platforms</div>
+        <div>Status</div>
+        <div>Date</div>
+      </div>
+      {% for r in rows %}
+      <div style="display:grid;grid-template-columns:2fr 2fr 1fr 1fr;gap:12px;align-items:center;border-top:1px solid var(--soft);padding:12px 0">
+        <div>
+          <div style="font-weight:600">{{ r.title }}</div>
+          {% if r.detail %}
+          <div style="color:var(--muted);font-size:13px;margin-top:4px">{{ r.detail }}</div>
+          {% endif %}
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:4px">
+          {% for p in r.platforms %}
+          <span class="chip g"><img class="social-icon tiny" src="/static/assets/social/{{ p.icon }}.svg" alt="">{{ p.name }}</span>
+          {% endfor %}
+        </div>
+        <div>
+          <span class="chip {{ r.status_class }}">{{ r.status_label }}</span>
+        </div>
+        <div>
+          <div>{{ r.when }}</div>
+          {% if r.can_share %}
+          <button type="button" class="btn sm share-wa-btn" style="margin-top:6px"
+            data-caption="{{ r.caption }}"
+            data-media-url="{{ r.media_url or '' }}"
+            data-media-name="{{ r.media_name or '' }}">Share to WhatsApp</button>
+          {% endif %}
+          {% if r.can_review %}
+          <div style="display:flex;gap:6px;margin-top:6px">
+            <button type="button" class="btn sm review-btn" data-post-id="{{ r.id }}" data-status="approved">Approve</button>
+            <button type="button" class="btn sm review-btn" data-post-id="{{ r.id }}" data-status="rejected">Reject</button>
+          </div>
+          {% endif %}
+          {% if r.can_retry %}
+          <button type="button" class="btn sm retry-btn" style="margin-top:6px" data-post-id="{{ r.id }}">Retry failed</button>
+          {% endif %}
+          {% if r.article_url %}
+          <a href="{{ r.article_url }}" target="_blank" class="btn sm" style="margin-top:6px">View article</a>
+          {% endif %}
+          {% if r.can_delete %}
+          <button type="button" class="btn sm delete-btn" style="margin-top:6px" data-post-id="{{ r.id }}">Delete</button>
+          {% endif %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  {% if not rows %}
+  <p style="color:var(--muted);margin:16px 0 0">No posts match this filter.</p>
+  {% endif %}
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+(() => {
+  const accountError = document.getElementById("account-error");
+  const postError = document.getElementById("post-error");
+
+  document.querySelectorAll(".connect-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        const res = await SkyApp.request(btn.dataset.connectUrl);
+        window.location.assign(res.authorization_url);
+      } catch (err) {
+        accountError.textContent = err.message;
+        accountError.hidden = false;
+      }
+    });
+  });
+
+  document.querySelectorAll(".disconnect-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        await SkyApp.request("/api/integrations/accounts/" + btn.dataset.accountId, { method: "DELETE" });
+        window.location.reload();
+      } catch (err) {
+        accountError.textContent = err.message;
+        accountError.hidden = false;
+      }
+    });
+  });
+
+  document.querySelectorAll(".review-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        await SkyApp.request("/api/posts/" + btn.dataset.postId + "/status", {
+          method: "PATCH",
+          json: { status: btn.dataset.status },
+        });
+        window.location.reload();
+      } catch (err) {
+        postError.textContent = err.message;
+        postError.hidden = false;
+      }
+    });
+  });
+
+  document.querySelectorAll(".retry-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        await SkyApp.request("/api/posts/" + btn.dataset.postId + "/publications/retry", {
+          method: "POST",
+        });
+        window.location.reload();
+      } catch (err) {
+        postError.textContent = err.message;
+        postError.hidden = false;
+      }
+    });
+  });
+
+  document.querySelectorAll(".delete-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        await SkyApp.request("/api/posts/" + btn.dataset.postId, { method: "DELETE" });
+        window.location.reload();
+      } catch (err) {
+        postError.textContent = err.message;
+        postError.hidden = false;
+      }
+    });
+  });
+
+  document.querySelectorAll(".share-wa-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const text = btn.dataset.caption || "";
+      const mediaUrl = btn.dataset.mediaUrl;
+      const mediaName = btn.dataset.mediaName || "post-media";
+      try {
+        if (mediaUrl && navigator.canShare && navigator.share) {
+          const response = await fetch(mediaUrl, { credentials: "same-origin" });
+          if (!response.ok) throw new Error("Could not load the post media.");
+          const file = new File([await response.blob()], mediaName, {
+            type: response.headers.get("content-type") || "application/octet-stream",
+          });
+          if (navigator.canShare({ files: [file] })) {
+            await navigator.share({ text, files: [file] });
+            return;
+          }
+        }
+        if (navigator.share) {
+          await navigator.share({ text });
+          return;
+        }
+        await navigator.clipboard.writeText(text);
+        window.open("https://wa.me/?text=" + encodeURIComponent(text), "_blank", "noopener");
+        accountError.textContent = "Caption copied. Attach the media in WhatsApp Status.";
+        accountError.hidden = false;
+      } catch (err) {
+        if (err.name !== "AbortError") {
+          accountError.textContent = err.message || "Sharing is unavailable in this browser.";
+          accountError.hidden = false;
+        }
+      }
+    });
+  });
+})();
+</script>
+{% endblock %}

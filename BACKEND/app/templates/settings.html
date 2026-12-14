@@ -1,0 +1,226 @@
+{% extends "base.html" %}
+{% block title %}Settings - SKYUPSOCIAL{% endblock %}
+{% block content %}
+<h1>Settings</h1>
+
+<div class="card">
+  <h2>Appearance</h2>
+  <fieldset style="border:0;padding:0;margin:0 0 18px">
+    <legend style="font-weight:600;font-size:14px;margin-bottom:8px">Mode</legend>
+    <div style="display:flex;gap:10px">
+      <button type="button" class="pl" id="mode-light" aria-pressed="true">Light</button>
+      <button type="button" class="pl" id="mode-dark" aria-pressed="false">Dark</button>
+    </div>
+  </fieldset>
+  <fieldset style="border:0;padding:0;margin:0">
+    <legend style="font-weight:600;font-size:14px;margin-bottom:8px">Background theme</legend>
+    <div id="bg-themes" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px"></div>
+  </fieldset>
+</div>
+
+<div class="card">
+  <h2>Website link preferences</h2>
+  <div id="site-idle" {% if tenant.website_url %}hidden{% endif %}>
+    <p style="margin:0 0 12px;color:var(--muted)">Save a website link to add to posts when you choose.</p>
+    <label for="site-input" style="font-weight:600;font-size:14px">Website address</label>
+    <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start">
+      <div style="flex:1 1 280px"><input id="site-input" class="fld" placeholder="www.yourbusiness.com" {% if not is_admin %}disabled{% endif %}></div>
+      <button type="button" class="btn p" id="site-save-btn" style="margin-top:6px" {% if not is_admin %}disabled{% endif %}>Save website</button>
+    </div>
+    <div id="site-error" style="color:var(--warn);font-size:14px;margin-top:8px" hidden></div>
+  </div>
+
+  <div id="site-connected" {% if not tenant.website_url %}hidden{% endif %}>
+    <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between">
+      <div style="display:flex;gap:10px;align-items:center">
+        <span class="chip">Saved</span>
+        <b id="site-url-display">{{ tenant.website_url or "" }}</b>
+      </div>
+      {% if is_admin %}
+      <button type="button" class="btn" id="site-remove-btn">Remove</button>
+      {% endif %}
+    </div>
+    <div style="display:flex;flex-direction:column;margin-top:8px">
+      <label style="display:flex;align-items:center;gap:10px;min-height:44px">
+        <input type="checkbox" id="site-utm-toggle" {% if tenant.utm_enabled %}checked{% endif %} {% if not is_admin %}disabled{% endif %}>
+        Add tracking to the link so I can see which platform sent visitors
+      </label>
+    </div>
+    <div id="site-preview" style="margin-top:8px;font-size:14px;color:var(--muted)">
+      {% if tenant.website_url %}
+      Links will look like: https://{{ tenant.website_url }}{% if tenant.utm_enabled %}?utm_source=skyupsocial{% endif %}
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Team members</h2>
+  <div style="display:flex;flex-direction:column;gap:10px">
+    {% for m in members %}
+    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;border-top:1px solid var(--soft);padding-top:10px">
+      <div>
+        <b>{{ m.email }}</b>
+        <span class="chip g" style="margin-left:8px">{{ m.role }}</span>
+      </div>
+      {% if is_admin and not m.is_self and m.role != 'owner' %}
+      <button type="button" class="btn sm remove-member-btn" data-user-id="{{ m.user_id }}">Remove</button>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+
+  {% if is_admin %}
+  <div style="margin-top:18px;border-top:1px solid var(--line);padding-top:16px">
+    <h3 style="margin:0 0 8px;font-size:15px">Invite teammate</h3>
+    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+      <input id="invite-email" type="email" class="fld" placeholder="teammate@example.com" style="flex:1 1 240px;margin:0">
+      <select id="invite-role" class="fld" style="width:140px;margin:0">
+        <option value="member">Member</option>
+        <option value="admin">Admin</option>
+      </select>
+      <button type="button" class="btn p" id="invite-send-btn">Create invite link</button>
+    </div>
+    <div id="invite-result" class="alert-tint" style="margin-top:10px;word-break:break-all" hidden></div>
+    <div id="team-error" class="alert-warn" style="margin-top:10px" hidden></div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+(() => {
+  const THEMES = {
+    plain: { name: "Plain", light: "var(--bg)", dark: "var(--bg)" },
+    copperbelt: { name: "Copperbelt", light: "linear-gradient(160deg,#F3E3D0,#F6F7F4)", dark: "linear-gradient(160deg,#2B1D11,#0E1512)" },
+    lake: { name: "Lake Kariba", light: "linear-gradient(160deg,#D8E8F2,#F6F7F4)", dark: "linear-gradient(160deg,#102431,#0E1512)" },
+    savanna: { name: "Savanna", light: "linear-gradient(160deg,#E4EDCF,#F6F7F4)", dark: "linear-gradient(160deg,#1F2A12,#0E1512)" },
+  };
+
+  const lightBtn = document.getElementById("mode-light");
+  const darkBtn = document.getElementById("mode-dark");
+  const bgGrid = document.getElementById("bg-themes");
+
+  function renderThemeControls() {
+    const cur = SkyApp.readTheme();
+    const isDark = cur.mode === "dark";
+    lightBtn.setAttribute("aria-pressed", String(!isDark));
+    darkBtn.setAttribute("aria-pressed", String(isDark));
+
+    bgGrid.innerHTML = "";
+    Object.entries(THEMES).forEach(([key, info]) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.setAttribute("aria-pressed", String(cur.bg === key));
+      btn.style.cssText = `display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:12px;background:var(--card);color:var(--ink);font:600 14px Inter,sans-serif;cursor:pointer;text-align:left;border:2px solid ${cur.bg === key ? "var(--ai)" : "var(--line)"}`;
+      const swatch = document.createElement("div");
+      swatch.style.cssText = `height:64px;border-radius:8px;border:1px solid var(--line);background:${isDark ? info.dark : info.light}`;
+      const label = document.createElement("span");
+      label.textContent = info.name;
+      btn.append(swatch, label);
+      btn.addEventListener("click", () => {
+        SkyApp.applyTheme({ mode: cur.mode, bg: key });
+        renderThemeControls();
+      });
+      bgGrid.appendChild(btn);
+    });
+  }
+
+  lightBtn.addEventListener("click", () => {
+    SkyApp.applyTheme({ mode: "light", bg: SkyApp.readTheme().bg });
+    renderThemeControls();
+  });
+  darkBtn.addEventListener("click", () => {
+    SkyApp.applyTheme({ mode: "dark", bg: SkyApp.readTheme().bg });
+    renderThemeControls();
+  });
+  renderThemeControls();
+
+  const siteIdle = document.getElementById("site-idle");
+  const siteConnected = document.getElementById("site-connected");
+  const siteInput = document.getElementById("site-input");
+  const siteError = document.getElementById("site-error");
+  const siteUrlDisplay = document.getElementById("site-url-display");
+  const utmToggle = document.getElementById("site-utm-toggle");
+  const sitePreview = document.getElementById("site-preview");
+
+  async function saveWorkspaceSite(websiteUrl, utmEnabled) {
+    const res = await SkyApp.request("/api/workspace/settings", {
+      method: "PATCH",
+      json: { website_url: websiteUrl, utm_enabled: utmEnabled },
+    });
+    siteIdle.hidden = !!res.website_url;
+    siteConnected.hidden = !res.website_url;
+    if (res.website_url) {
+      siteUrlDisplay.textContent = res.website_url;
+      utmToggle.checked = res.utm_enabled;
+      sitePreview.textContent = "Links will look like: https://" + res.website_url + (res.utm_enabled ? "?utm_source=skyupsocial" : "");
+    }
+  }
+
+  document.getElementById("site-save-btn")?.addEventListener("click", async () => {
+    try {
+      siteError.hidden = true;
+      await saveWorkspaceSite(siteInput.value.trim(), true);
+    } catch (err) {
+      siteError.textContent = err.message;
+      siteError.hidden = false;
+    }
+  });
+
+  document.getElementById("site-remove-btn")?.addEventListener("click", async () => {
+    try {
+      await saveWorkspaceSite(null, true);
+      siteInput.value = "";
+    } catch (err) {
+      siteError.textContent = err.message;
+      siteError.hidden = false;
+    }
+  });
+
+  utmToggle?.addEventListener("change", async () => {
+    try {
+      await saveWorkspaceSite(siteUrlDisplay.textContent, utmToggle.checked);
+    } catch (err) {
+      siteError.textContent = err.message;
+      siteError.hidden = false;
+    }
+  });
+
+  const inviteResult = document.getElementById("invite-result");
+  const teamError = document.getElementById("team-error");
+
+  document.getElementById("invite-send-btn")?.addEventListener("click", async () => {
+    const email = document.getElementById("invite-email").value.trim();
+    const role = document.getElementById("invite-role").value;
+    teamError.hidden = true;
+    inviteResult.hidden = true;
+    try {
+      const res = await SkyApp.request("/api/workspace/invites", {
+        method: "POST",
+        json: { email, role },
+      });
+      const link = `${window.location.origin}/login?invite=${encodeURIComponent(res.invite_token)}`;
+      inviteResult.textContent = `Invite link for ${res.email} (${res.role}): ${link}`;
+      inviteResult.hidden = false;
+      document.getElementById("invite-email").value = "";
+    } catch (err) {
+      teamError.textContent = err.message;
+      teamError.hidden = false;
+    }
+  });
+
+  document.querySelectorAll(".remove-member-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        await SkyApp.request("/api/workspace/members/" + btn.dataset.userId, { method: "DELETE" });
+        window.location.reload();
+      } catch (err) {
+        teamError.textContent = err.message;
+        teamError.hidden = false;
+      }
+    });
+  });
+})();
+</script>
+{% endblock %}

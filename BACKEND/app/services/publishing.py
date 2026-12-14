@@ -31,12 +31,26 @@ async def publish_delivery(delivery_id: UUID) -> None:
         db.commit()
         delivery = db.get(Publication, delivery_id)
         post = db.get(Post, delivery.post_id) if delivery else None
-        account = db.scalar(select(PlatformAccount).where(
-            PlatformAccount.tenant_id == (post.tenant_id if post else None),
-            PlatformAccount.platform == (delivery.platform if delivery else ""),
-        ))
         if not delivery or not post:
             return
+        account = None
+        selected_account_id = (post.platform_options or {}).get(delivery.platform)
+        if selected_account_id:
+            try:
+                account_uuid = UUID(str(selected_account_id))
+            except ValueError:
+                account_uuid = None
+            if account_uuid is not None:
+                account = db.scalar(select(PlatformAccount).where(
+                    PlatformAccount.id == account_uuid,
+                    PlatformAccount.tenant_id == post.tenant_id,
+                    PlatformAccount.platform == delivery.platform,
+                ))
+        if account is None and not selected_account_id:
+            account = db.scalar(select(PlatformAccount).where(
+                PlatformAccount.tenant_id == post.tenant_id,
+                PlatformAccount.platform == delivery.platform,
+            ))
         if account is None:
             delivery.status = "failed"
             delivery.error = f"No {delivery.platform} account is connected to this workspace."
@@ -44,8 +58,15 @@ async def publish_delivery(delivery_id: UUID) -> None:
             return
         platform = delivery.platform
         account_id = account.external_id
+        caption = post.caption or ""
+        if post.kind == "article":
+            public_base = os.getenv("PUBLIC_API_BASE_URL", "").rstrip("/")
+            if public_base:
+                article_url = f"{public_base}/articles/{post.id}"
+                if article_url not in caption:
+                    caption = f"{caption} {article_url}".strip()
         post_snapshot = {
-            "caption": post.caption,
+            "caption": caption,
             "media_name": post.media_name,
             "media_kind": post.media_kind,
             "media_url": post.media_url,
@@ -73,16 +94,11 @@ async def publish_delivery(delivery_id: UUID) -> None:
             db.commit()
             remaining = db.scalar(select(Publication).where(
                 Publication.post_id == post.id,
-                Publication.status.in_(["queued", "publishing"]),
+                Publication.status.in_(["queued", "publishing", "failed"]),
             ).limit(1))
             if remaining is None:
-                outstanding = db.scalar(select(Publication).where(
-                    Publication.post_id == post.id,
-                    Publication.status != "published",
-                ).limit(1))
-                if outstanding is None:
-                    post.status = "posted"
-                    db.commit()
+                post.status = "posted"
+                db.commit()
         except Exception as error:
             delivery.status = "failed"
             delivery.error = _safe_error(error)
@@ -292,7 +308,13 @@ def run_due_posts() -> int:
         ids = [delivery.id for delivery in delivery_ids]
 
     async def publish_batch() -> None:
-        await asyncio.gather(*(publish_delivery(delivery_id) for delivery_id in ids))
+        semaphore = asyncio.Semaphore(10)
+
+        async def _run_bounded(delivery_id: UUID) -> None:
+            async with semaphore:
+                await publish_delivery(delivery_id)
+
+        await asyncio.gather(*(_run_bounded(delivery_id) for delivery_id in ids))
 
     if ids:
         asyncio.run(publish_batch())

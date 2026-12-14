@@ -1,0 +1,413 @@
+{% extends "base.html" %}
+{% block title %}Create - SKYUPSOCIAL{% endblock %}
+{% block content %}
+<div id="composer-view">
+  <div>
+    <h1>Prepare once, manage posts across channels</h1>
+    <div style="color:var(--muted);margin-top:4px">Prepare your content, choose channels, and send it through approval.</div>
+  </div>
+
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:16px;align-items:start">
+    <div class="card" style="display:flex;flex-direction:column;gap:18px">
+      <div id="media-empty" style="border:2px dashed var(--line2);border-radius:12px;padding:28px;text-align:center;color:var(--muted)">
+        <div style="font-weight:600;color:var(--ink);font-size:16px">Add your product video or photos</div>
+        <div style="margin-top:4px;font-size:14px">MP4, JPG, PNG or WebP</div>
+        <div style="display:flex;flex-wrap:wrap;gap:12px;justify-content:center;margin-top:14px">
+          <label class="btn p">Upload video<input type="file" id="upload-video" accept="video/mp4,video/webm" hidden></label>
+          <label class="btn">Upload photo<input type="file" id="upload-photo" accept="image/jpeg,image/png,image/webp" hidden></label>
+        </div>
+      </div>
+
+      <div id="media-ready" hidden style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;background:var(--tint);border-radius:12px;padding:14px 16px">
+        <div>
+          <div id="media-name" style="font-weight:600"></div>
+          <div id="media-kind-label" style="font-size:13px;color:var(--tintink)"></div>
+        </div>
+        <button type="button" class="btn" id="remove-media">Remove</button>
+      </div>
+
+      <fieldset style="border:0;padding:0;margin:0">
+        <legend style="font-weight:600;font-size:14px;margin-bottom:8px">What are you sharing?</legend>
+        <div style="display:flex;gap:10px">
+          <button type="button" class="pl" id="kind-post" aria-pressed="true">Post</button>
+          <button type="button" class="pl" id="kind-article" aria-pressed="false">Article</button>
+        </div>
+      </fieldset>
+
+      <div id="article-fields" hidden style="border:1px solid var(--line);border-radius:12px;padding:16px">
+        <label for="at" style="font-size:14px;font-weight:600">Article title</label>
+        <input id="at" class="fld" value="5 tips for choosing your next phone">
+        <label for="ab" style="font-size:14px;font-weight:600;display:block;margin-top:12px">Article</label>
+        <textarea id="ab" class="fld" rows="6">Start writing your article here...</textarea>
+        <div style="font-size:13px;color:var(--muted);margin-top:8px">Published on your SKYUPSOCIAL page and shared as a link to your platforms.</div>
+      </div>
+
+      <div>
+        <label for="caption" style="font-weight:600;font-size:14px">Caption</label>
+        <textarea id="caption" class="fld" rows="4">New stock just arrived! Message us or visit our website to order today.</textarea>
+        <div id="counter" style="font-size:13px;margin-top:6px;color:var(--muted)"></div>
+        <button type="button" class="btn sm" id="add-site-btn" hidden style="margin-top:8px"></button>
+      </div>
+
+      <fieldset style="border:0;padding:0;margin:0">
+        <legend style="font-weight:600;font-size:14px;margin-bottom:8px">Post to (<span id="sel-count">0</span> selected)</legend>
+        <div style="display:flex;flex-wrap:wrap;gap:10px" id="platform-buttons">
+          {% for p in platforms %}
+          <button type="button" class="pl platform-btn" data-platform="{{ p.name }}" aria-pressed="false" {% if not p.connected %}disabled{% endif %}>
+            <img class="social-icon" src="/static/assets/social/{{ p.icon }}.svg" alt="">{{ p.name }}
+          </button>
+          {% endfor %}
+        </div>
+        <div id="account-selectors" style="display:flex;flex-direction:column;gap:8px;margin-top:10px">
+          {% for p in platforms %}
+          {% if p.accounts|length > 1 %}
+          <div class="account-picker" data-platform="{{ p.name }}" hidden>
+            <label style="font-size:13px;font-weight:600">{{ p.name }} account</label>
+            <select class="fld account-select" data-platform="{{ p.name }}" style="margin-top:4px">
+              {% for acc in p.accounts %}
+              <option value="{{ acc.id }}">{{ acc.display_name }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          {% endif %}
+          {% endfor %}
+        </div>
+      </fieldset>
+
+      <div id="wa-notice" class="alert-tint" hidden>
+        <b><img class="social-icon tiny" src="/static/assets/social/whatsapp.svg" alt="">WhatsApp Business works a little differently.</b>
+        WhatsApp does not let apps post to Status automatically. Once your post is approved, we send you a reminder with your caption and media ready, and you tap Post inside WhatsApp.
+      </div>
+
+      <fieldset style="border:0;padding:0;margin:0">
+        <legend style="font-weight:600;font-size:14px;margin-bottom:8px">When</legend>
+        <div style="display:flex;flex-wrap:wrap;gap:16px;align-items:center">
+          <label style="display:flex;align-items:center;gap:8px;min-height:44px">
+            <input type="radio" name="when" value="now" checked> Post now
+          </label>
+          <label style="display:flex;align-items:center;gap:8px;min-height:44px">
+            <input type="radio" name="when" value="later"> Schedule
+          </label>
+          <div id="schedule-fields" hidden style="display:flex;gap:10px">
+            <input class="fld" id="schedule-date" type="date" aria-label="Date" style="width:170px;margin:0">
+            <input class="fld" id="schedule-time" type="time" aria-label="Time" style="width:130px;margin:0">
+          </div>
+        </div>
+      </fieldset>
+
+      <div id="warnings-box" class="alert-warn" hidden></div>
+      <div id="submit-error" class="alert-warn" role="alert" hidden></div>
+
+      <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center">
+        <button type="button" class="btn p" id="submit-btn">Submit for approval</button>
+        <span style="font-size:13px;color:var(--muted)">A reviewer approves before it goes live.</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>How it will look</h2>
+      <div id="previews-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px"></div>
+      <p id="no-previews" style="margin:0;color:var(--muted)">Pick a platform to see its preview.</p>
+    </div>
+  </div>
+</div>
+
+<div id="done-view" class="card" hidden style="max-width:560px;margin:40px auto;text-align:center;display:flex;flex-direction:column;gap:12px;align-items:center">
+  <div style="width:48px;height:48px;border-radius:99px;background:var(--accent);color:#fff;font-size:24px;display:flex;align-items:center;justify-content:center" aria-hidden="true">✓</div>
+  <h1 style="font-size:24px">Sent for approval</h1>
+  <div id="done-platforms" style="color:var(--muted)"></div>
+  <div id="done-wa" hidden style="color:var(--muted)">For WhatsApp Business, we will remind you to post it from your phone.</div>
+  <div style="display:flex;gap:12px;flex-wrap:wrap;justify-content:center">
+    <a href="/posts" class="btn p">View posts</a>
+    <button type="button" class="btn" id="reset-btn">Create another</button>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+(() => {
+  const ICONS = {
+    TikTok: "tiktok",
+    Facebook: "facebook",
+    Instagram: "instagram",
+    X: "x",
+    LinkedIn: "linkedin",
+    "WhatsApp Business": "whatsapp",
+  };
+  const state = {
+    kind: "post",
+    selected: new Set(),
+    mediaName: "",
+    mediaKind: "",
+    mediaUrl: "",
+    when: "now",
+    submitting: false,
+  };
+
+  const captionEl = document.getElementById("caption");
+  const counterEl = document.getElementById("counter");
+  const addSiteBtn = document.getElementById("add-site-btn");
+  const mediaEmpty = document.getElementById("media-empty");
+  const mediaReady = document.getElementById("media-ready");
+  const mediaNameEl = document.getElementById("media-name");
+  const mediaKindEl = document.getElementById("media-kind-label");
+  const scheduleFields = document.getElementById("schedule-fields");
+  const scheduleDate = document.getElementById("schedule-date");
+  const scheduleTime = document.getElementById("schedule-time");
+  const warningsBox = document.getElementById("warnings-box");
+  const submitError = document.getElementById("submit-error");
+  const submitBtn = document.getElementById("submit-btn");
+  const waNotice = document.getElementById("wa-notice");
+  const previewsGrid = document.getElementById("previews-grid");
+  const noPreviews = document.getElementById("no-previews");
+  const selCount = document.getElementById("sel-count");
+  const articleFields = document.getElementById("article-fields");
+  const articleTitleEl = document.getElementById("at");
+  const articleBodyEl = document.getElementById("ab");
+
+  const tenantWebsite = {{ (tenant.website_url or "") | tojson }};
+  const tenantUtm = {{ "true" if tenant.utm_enabled else "false" }};
+  if (tenantWebsite) {
+    addSiteBtn.hidden = false;
+    addSiteBtn.textContent = "Add website link: " + tenantWebsite;
+    addSiteBtn.addEventListener("click", () => {
+      const url = "https://" + tenantWebsite + (tenantUtm ? "?utm_source=skyupsocial" : "");
+      if (!captionEl.value.includes(tenantWebsite)) {
+        captionEl.value = (captionEl.value + " " + url).trim();
+        render();
+      }
+    });
+  }
+
+  function computeWarnings() {
+    const warnings = [];
+    const len = captionEl.value.length;
+    const hasMedia = !!state.mediaName;
+    if (state.selected.size === 0) warnings.push("Connect an account and pick at least one platform.");
+    if (state.selected.has("TikTok") && state.mediaKind !== "video") warnings.push("TikTok needs a video.");
+    if (state.selected.has("Instagram") && !hasMedia) warnings.push("Instagram needs a photo or video.");
+    if (state.selected.has("WhatsApp Business") && !hasMedia) warnings.push("WhatsApp Business needs a photo or video.");
+    if ((state.selected.has("X") || state.selected.has("LinkedIn")) && hasMedia) {
+      warnings.push("X and LinkedIn currently publish text posts only. Remove media or deselect those platforms.");
+    }
+    if (state.selected.has("X") && len > 280) {
+      warnings.push("X allows 280 characters. Your caption has " + len + ".");
+    }
+    if (!len && !hasMedia) warnings.push("Add media or a caption.");
+    if (state.kind === "article" && (!articleTitleEl.value.trim() || !articleBodyEl.value.trim())) {
+      warnings.push("Enter an article title and body.");
+    }
+    if (state.when === "later") {
+      if (!scheduleDate.value || !scheduleTime.value) {
+        warnings.push("Choose a date and time to schedule this post.");
+      } else if (new Date(scheduleDate.value + "T" + scheduleTime.value) <= new Date()) {
+        warnings.push("Choose a future time to schedule this post.");
+      }
+    }
+    return warnings;
+  }
+
+  function render() {
+    const len = captionEl.value.length;
+    const hasMedia = !!state.mediaName;
+    const xOn = state.selected.has("X");
+    counterEl.textContent = len + (xOn ? " / 280 for X" : " characters");
+    counterEl.style.color = xOn && len > 280 ? "var(--warn)" : "var(--muted)";
+    counterEl.style.fontWeight = xOn && len > 280 ? "600" : "400";
+
+    mediaEmpty.hidden = hasMedia;
+    mediaReady.hidden = !hasMedia;
+    mediaNameEl.textContent = state.mediaName;
+    mediaKindEl.textContent = state.mediaKind === "video" ? "Video ready" : "Photo ready";
+
+    selCount.textContent = String(state.selected.size);
+    document.querySelectorAll(".account-picker").forEach((el) => {
+      el.hidden = !state.selected.has(el.dataset.platform);
+    });
+    waNotice.hidden = !state.selected.has("WhatsApp Business");
+    scheduleFields.hidden = state.when !== "later";
+    articleFields.hidden = state.kind !== "article";
+
+    const warnings = computeWarnings();
+    warningsBox.hidden = warnings.length === 0;
+    warningsBox.innerHTML = warnings.map((w) => `<div style="padding:2px 0"></div>`).join("");
+    Array.from(warningsBox.children).forEach((el, idx) => { el.textContent = warnings[idx]; });
+
+    submitBtn.disabled = warnings.length > 0 || state.submitting;
+    submitBtn.textContent = state.submitting
+      ? "Submitting..."
+      : state.when === "later"
+        ? "Schedule for approval"
+        : "Submit for approval";
+
+    const notes = {
+      TikTok: state.mediaKind === "video" ? "Sent to TikTok inbox; finish in app" : "Needs a video",
+      Facebook: "Photo, video or text",
+      Instagram: hasMedia ? "Media attached" : "Needs media",
+      X: len > 280 ? "Caption too long" : "Text only, up to 280 characters",
+      LinkedIn: "Text only",
+      "WhatsApp Business": "Manual Status post in WhatsApp",
+    };
+
+    const selectedList = Array.from(state.selected);
+    noPreviews.hidden = selectedList.length > 0;
+    previewsGrid.innerHTML = "";
+    selectedList.forEach((name) => {
+      const card = document.createElement("div");
+      card.style.cssText = "border:1px solid var(--line);border-radius:10px;padding:12px";
+      const header = document.createElement("div");
+      header.className = "account-name";
+      const img = document.createElement("img");
+      img.className = "social-icon";
+      img.src = `/static/assets/social/${ICONS[name] || "meta"}.svg`;
+      img.alt = "";
+      header.append(img, document.createTextNode(name));
+
+      const mediaBox = document.createElement("div");
+      mediaBox.style.cssText = "background:var(--tint);border-radius:8px;height:110px;margin:8px 0;display:flex;align-items:center;justify-content:center;text-align:center;font-size:13px;color:var(--tintink);padding:6px";
+      mediaBox.textContent = hasMedia ? state.mediaName : "No media yet";
+
+      const note = document.createElement("div");
+      note.style.cssText = "font-size:13px;color:var(--muted)";
+      note.textContent = notes[name] || "";
+
+      card.append(header, mediaBox, note);
+      previewsGrid.appendChild(card);
+    });
+  }
+
+  async function uploadFile(file) {
+    if (!file) return;
+    state.submitting = true;
+    submitError.hidden = true;
+    render();
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const res = await SkyApp.request("/api/media/upload", { method: "POST", body: form });
+      state.mediaName = res.media_name;
+      state.mediaKind = res.media_kind;
+      state.mediaUrl = res.media_url;
+    } catch (err) {
+      submitError.textContent = err.message;
+      submitError.hidden = false;
+    } finally {
+      state.submitting = false;
+      render();
+    }
+  }
+
+  document.getElementById("upload-video").addEventListener("change", (e) => uploadFile(e.target.files?.[0]));
+  document.getElementById("upload-photo").addEventListener("change", (e) => uploadFile(e.target.files?.[0]));
+  document.getElementById("remove-media").addEventListener("click", async () => {
+    const oldUrl = state.mediaUrl;
+    state.mediaName = "";
+    state.mediaKind = "";
+    state.mediaUrl = "";
+    render();
+    if (oldUrl) {
+      try { await SkyApp.request(oldUrl, { method: "DELETE" }); } catch {}
+    }
+  });
+
+  document.getElementById("kind-post").addEventListener("click", (e) => {
+    state.kind = "post";
+    e.currentTarget.setAttribute("aria-pressed", "true");
+    document.getElementById("kind-article").setAttribute("aria-pressed", "false");
+    render();
+  });
+  document.getElementById("kind-article").addEventListener("click", (e) => {
+    state.kind = "article";
+    e.currentTarget.setAttribute("aria-pressed", "true");
+    document.getElementById("kind-post").setAttribute("aria-pressed", "false");
+    render();
+  });
+
+  document.querySelectorAll(".platform-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const name = btn.dataset.platform;
+      if (state.selected.has(name)) {
+        state.selected.delete(name);
+        btn.setAttribute("aria-pressed", "false");
+      } else {
+        state.selected.add(name);
+        btn.setAttribute("aria-pressed", "true");
+      }
+      render();
+    });
+  });
+
+  document.querySelectorAll('input[name="when"]').forEach((radio) => {
+    radio.addEventListener("change", (e) => {
+      state.when = e.target.value;
+      render();
+    });
+  });
+
+  captionEl.addEventListener("input", render);
+  articleTitleEl.addEventListener("input", render);
+  articleBodyEl.addEventListener("input", render);
+  scheduleDate.addEventListener("change", render);
+  scheduleTime.addEventListener("change", render);
+
+  submitBtn.addEventListener("click", async () => {
+    if (computeWarnings().length || state.submitting) return;
+    state.submitting = true;
+    submitError.hidden = true;
+    render();
+    const platformOptions = {};
+    document.querySelectorAll(".account-select").forEach((sel) => {
+      if (state.selected.has(sel.dataset.platform) && sel.value) {
+        platformOptions[sel.dataset.platform] = sel.value;
+      }
+    });
+    try {
+      await SkyApp.request("/api/posts", {
+        method: "POST",
+        json: {
+          caption: captionEl.value,
+          kind: state.kind,
+          article_title: state.kind === "article" ? articleTitleEl.value.trim() : null,
+          article_body: state.kind === "article" ? articleBodyEl.value.trim() : null,
+          platforms: Array.from(state.selected),
+          platform_options: platformOptions,
+          media_name: state.mediaName || null,
+          media_kind: state.mediaKind || null,
+          media_url: state.mediaUrl || null,
+          scheduled_at: state.when === "later"
+            ? new Date(scheduleDate.value + "T" + scheduleTime.value).toISOString()
+            : null,
+        },
+      });
+      document.getElementById("composer-view").hidden = true;
+      document.getElementById("done-view").hidden = false;
+      document.getElementById("done-platforms").textContent =
+        "Going to " + Array.from(state.selected).join(", ") + " once a reviewer approves it.";
+      document.getElementById("done-wa").hidden = !state.selected.has("WhatsApp Business");
+    } catch (err) {
+      submitError.textContent = err.message || "The API could not be reached.";
+      submitError.hidden = false;
+    } finally {
+      state.submitting = false;
+      render();
+    }
+  });
+
+  document.getElementById("reset-btn").addEventListener("click", () => {
+    state.kind = "post";
+    state.mediaName = "";
+    state.mediaKind = "";
+    state.mediaUrl = "";
+    state.when = "now";
+    captionEl.value = "";
+    scheduleDate.value = "";
+    scheduleTime.value = "";
+    document.getElementById("done-view").hidden = true;
+    document.getElementById("composer-view").hidden = false;
+    render();
+  });
+
+  render();
+})();
+</script>
+{% endblock %}

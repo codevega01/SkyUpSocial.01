@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}SKYUPSOCIAL{% endblock %}</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/app.js"></script>
+  {% block head %}{% endblock %}
+</head>
+<body>
+  {% block navbar %}
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark"></div>
+      SKYUPSOCIAL
+    </div>
+    <nav class="topnav">
+      <a href="/" class="{% if active_page == 'compose' %}active{% endif %}">Create</a>
+      <a href="/posts" class="{% if active_page == 'posts' %}active{% endif %}">Posts and accounts</a>
+      <a href="/settings" class="{% if active_page == 'settings' %}active{% endif %}">Settings</a>
+    </nav>
+    <div style="display:flex;gap:10px;align-items:center">
+      <button type="button" class="pl" id="theme-toggle-btn">Dark mode</button>
+      <span class="chip g">{{ tenant.name }}</span>
+      <form method="post" action="/logout" style="margin:0">
+        <button type="submit" class="pl">Sign out</button>
+      </form>
+    </div>
+  </header>
+  {% endblock %}
+  <main class="{% block main_class %}container{% endblock %}">
+    {% block content %}{% endblock %}
+  </main>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

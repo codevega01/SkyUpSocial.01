@@ -20,6 +20,8 @@ PostStatus = Literal["pending_approval", "approved", "rejected", "posted"]
 class PostSubmission(BaseModel):
     caption: str = Field(max_length=5000)
     kind: PostKind = "post"
+    article_title: str | None = Field(default=None, max_length=255)
+    article_body: str | None = Field(default=None, max_length=20000)
     platforms: list[Platform] = Field(min_length=1)
     media_name: str | None = Field(default=None, max_length=255)
     media_kind: Literal["photo", "video"] | None = None
@@ -31,6 +33,12 @@ class PostSubmission(BaseModel):
     def require_content(self) -> "PostSubmission":
         if not self.caption.strip() and not self.media_name:
             raise ValueError("A caption or media attachment is required.")
+        if self.kind == "article":
+            if not (self.article_title or "").strip() or not (self.article_body or "").strip():
+                raise ValueError("Article title and body are required for articles.")
+        else:
+            self.article_title = None
+            self.article_body = None
         if self.media_kind and not self.media_name:
             raise ValueError("media_name is required when media_kind is provided.")
         if bool(self.media_name) != bool(self.media_url):
@@ -108,4 +116,19 @@ class AuthResponse(BaseModel):
     token_type: str = "bearer"
     user: UserSummary
     tenant: TenantSummary
+
+
+class WorkspaceSettingsUpdate(BaseModel):
+    website_url: str | None = Field(default=None, max_length=255)
+    utm_enabled: bool = True
+
+
+class WorkspaceInviteCreate(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+    role: Literal["admin", "member"] = "member"
+
+
+class AcceptInviteRequest(BaseModel):
+    invite_token: str = Field(min_length=16, max_length=255)
+    password: str = Field(min_length=12, max_length=128)
 

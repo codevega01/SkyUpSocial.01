@@ -9,7 +9,7 @@ import time
 from dataclasses import dataclass
 from uuid import UUID
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Cookie, Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -19,6 +19,7 @@ from database.session import get_db
 
 
 bearer_scheme = HTTPBearer(auto_error=False)
+SESSION_COOKIE_NAME = "sky_session"
 
 
 @dataclass(frozen=True)
@@ -116,16 +117,8 @@ def verify_access_token(token: str) -> AuthIdentity:
         )
 
 
-def get_identity(
-    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
-    db: Session = Depends(get_db),
-) -> AuthIdentity:
-    if credentials is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authentication required.",
-        )
-    identity = verify_access_token(credentials.credentials)
+def _resolve_token_identity(token: str, db: Session) -> AuthIdentity:
+    identity = verify_access_token(token)
     user = db.get(User, identity.user_id)
     if user is None:
         raise HTTPException(
@@ -144,3 +137,31 @@ def get_identity(
             detail="User is not a member of this tenant.",
         )
     return AuthIdentity(identity.user_id, identity.tenant_id, membership.role)
+
+
+def get_identity(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    session_token: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+    db: Session = Depends(get_db),
+) -> AuthIdentity:
+    token = credentials.credentials if credentials is not None else session_token
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required.",
+        )
+    return _resolve_token_identity(token, db)
+
+
+def get_optional_identity(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    session_token: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+    db: Session = Depends(get_db),
+) -> AuthIdentity | None:
+    token = credentials.credentials if credentials is not None else session_token
+    if not token:
+        return None
+    try:
+        return _resolve_token_identity(token, db)
+    except HTTPException:
+        return None
