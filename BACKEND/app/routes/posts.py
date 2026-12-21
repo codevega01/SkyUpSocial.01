@@ -1,12 +1,13 @@
 from datetime import datetime, timezone
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.models import Post, Publication
-from app.schemas import PostRecord, PostStatusUpdate, PostSubmission, PublicationSummary
+from app.schemas import PostRecord, PostStatus, PostStatusUpdate, PostSubmission, PublicationSummary
+from app.storage import tenant_media_path
 from database.session import get_db
 from app.auth import AuthIdentity, get_identity
 
@@ -41,14 +42,16 @@ def create_post(
 
 @router.get("", response_model=list[PostRecord])
 def list_posts(
+    status: PostStatus | None = None,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     identity: AuthIdentity = Depends(get_identity),
 ) -> list[PostRecord]:
-    statement = (
-        select(Post)
-        .where(Post.tenant_id == identity.tenant_id)
-        .order_by(Post.created_at.desc())
-    )
+    statement = select(Post).where(Post.tenant_id == identity.tenant_id)
+    if status is not None:
+        statement = statement.where(Post.status == status)
+    statement = statement.order_by(Post.created_at.desc()).limit(limit).offset(offset)
     posts = list(db.scalars(statement).all())
     if not posts:
         return []
@@ -141,3 +144,54 @@ def retry_publications(
     )
     db.commit()
     return {"queued": result.rowcount or 0}
+
+
+@router.patch("/{post_id}", response_model=PostRecord)
+def edit_post(
+    post_id: UUID,
+    submission: PostSubmission,
+    db: Session = Depends(get_db),
+    identity: AuthIdentity = Depends(get_identity),
+) -> Post:
+    post = _tenant_post(db, identity, post_id)
+    if post.status not in {"pending_approval", "rejected"}:
+        raise HTTPException(
+            status_code=409,
+            detail="Only pending or rejected posts can be edited.",
+        )
+    if post.created_by != identity.user_id and identity.role not in {"owner", "admin"}:
+        raise HTTPException(status_code=403, detail="Only the author or an admin can edit this post.")
+    for field, value in submission.model_dump().items():
+        setattr(post, field, value)
+    post.status = "pending_approval"
+    db.commit()
+    db.refresh(post)
+    return post
+
+
+@router.delete("/{post_id}", status_code=204)
+def delete_post(
+    post_id: UUID,
+    db: Session = Depends(get_db),
+    identity: AuthIdentity = Depends(get_identity),
+) -> None:
+    post = _tenant_post(db, identity, post_id)
+    if post.created_by != identity.user_id and identity.role not in {"owner", "admin"}:
+        raise HTTPException(status_code=403, detail="Only the author or an admin can delete this post.")
+    active = db.scalar(
+        select(Publication)
+        .where(Publication.post_id == post_id, Publication.status == "publishing")
+        .limit(1)
+    )
+    if active is not None:
+        raise HTTPException(status_code=409, detail="Cannot delete a post while it is publishing.")
+    media_url = post.media_url
+    db.delete(post)
+    db.commit()
+    if media_url and media_url.startswith(f"/api/media/{identity.tenant_id}/"):
+        still_used = db.scalar(select(Post).where(Post.media_url == media_url).limit(1))
+        if still_used is None:
+            stored_name = media_url.rsplit("/", 1)[-1]
+            path = tenant_media_path(str(identity.tenant_id), stored_name)
+            if path is not None:
+                path.unlink(missing_ok=True)

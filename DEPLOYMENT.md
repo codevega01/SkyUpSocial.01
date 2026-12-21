@@ -53,7 +53,7 @@ docker compose --env-file .env.production -f docker-compose.production.yml up --
 ```
 
 Caddy obtains and renews HTTPS certificates after DNS points to the VPS and ports 80
-and 443 are reachable. Open `https://YOUR_DOMAIN/Auth.dc.html`; API readiness is at
+and 443 are reachable. Open `https://YOUR_DOMAIN/login`; API readiness is at
 `https://YOUR_DOMAIN/api/ready`. API docs are disabled in production. Register the
 provider callback URLs from `.env.production` exactly in each social platform's
 developer console. Social providers may require their own app review and credentials.
@@ -86,6 +86,3 @@ media volume is lost, post records or uploaded content may be unrecoverable.
   up and monitor free space.
 - There is no managed email delivery, audit log, support workflow, or multi-region
   failover in this pilot package.
-- The exported design runtime compiles its embedded page logic dynamically. The
-  pilot Content Security Policy therefore permits inline scripts and `eval`; replace
-  that runtime with a compiled frontend before a broader public launch.

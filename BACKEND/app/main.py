@@ -1,15 +1,21 @@
 import os
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from app.auth import SESSION_COOKIE_NAME
 from app.routes.posts import router as posts_router
 from app.routes.auth import router as auth_router
 from app.routes.integrations import router as integrations_router
 from app.routes.media import router as media_router
+from app.routes.pages import router as pages_router
+from app.routes.workspace import router as workspace_router
 from app.config import is_production, validate_runtime_config
 from app.rate_limit import AuthRateLimitMiddleware
 from database.session import engine
@@ -46,10 +52,17 @@ app.add_middleware(AuthRateLimitMiddleware)
 if is_production():
     hosts = [host.strip() for host in os.environ["ALLOWED_HOSTS"].split(",") if host.strip()]
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts + ["127.0.0.1", "localhost"])
+app.mount(
+    "/static",
+    StaticFiles(directory=str(Path(__file__).resolve().parent / "static")),
+    name="static",
+)
+app.include_router(pages_router)
 app.include_router(posts_router)
 app.include_router(auth_router)
 app.include_router(integrations_router)
 app.include_router(media_router)
+app.include_router(workspace_router)
 
 
 @app.get("/api/health", tags=["health"])
@@ -65,7 +78,22 @@ def readiness() -> dict[str, str]:
 
 
 @app.middleware("http")
-async def security_headers(request, call_next):
+async def csrf_and_security_headers(request, call_next):
+    if (
+        request.method in {"POST", "PUT", "PATCH", "DELETE"}
+        and SESSION_COOKIE_NAME in request.cookies
+        and not request.headers.get("authorization")
+    ):
+        sec_fetch_site = request.headers.get("sec-fetch-site")
+        if sec_fetch_site == "cross-site":
+            return JSONResponse({"detail": "Cross-site request blocked."}, status_code=403)
+        origin = request.headers.get("origin")
+        if origin:
+            host = request.headers.get("host", "")
+            allowed = {f"{request.url.scheme}://{host}", *cors_origins}
+            if origin not in allowed:
+                return JSONResponse({"detail": "Origin mismatch."}, status_code=403)
+
     response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")

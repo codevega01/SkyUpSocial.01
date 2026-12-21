@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}{{ post.article_title or "Article" }} - SKYUPSOCIAL{% endblock %}
+{% block navbar %}{% endblock %}
+{% block content %}
+<article class="card" style="max-width:760px;margin:24px auto">
+  {% if tenant %}
+  <div style="margin-bottom:12px"><span class="chip g">{{ tenant.name }}</span></div>
+  {% endif %}
+  <h1 style="margin-bottom:16px">{{ post.article_title }}</h1>
+  <div style="white-space:pre-wrap;line-height:1.65;color:var(--ink)">{{ post.article_body }}</div>
+</article>
+{% endblock %}

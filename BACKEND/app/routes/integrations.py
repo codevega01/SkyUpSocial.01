@@ -76,7 +76,7 @@ def _provider_config(provider: str) -> dict[str, str]:
 def _frontend_redirect(
     result: str, detail: str | None = None, provider: str | None = None
 ) -> RedirectResponse:
-    target = os.getenv("FRONTEND_URL", "http://127.0.0.1:5500/Compose.dc.html")
+    target = os.getenv("FRONTEND_URL", "http://127.0.0.1:8000/posts")
     query = {"integration": result}
     if detail:
         query["detail"] = detail[:300]
@@ -356,7 +356,8 @@ async def meta_callback(
     if not pages:
         return _frontend_redirect("error", "No manageable Facebook Pages were granted.")
 
-    expires_at = datetime.now(timezone.utc) + timedelta(seconds=int(token_data.get("expires_in", 0)))
+    expires_in = int(token_data.get("expires_in") or 0)
+    expires_at = datetime.now(timezone.utc) + timedelta(seconds=expires_in) if expires_in > 0 else None
     for page in pages:
         if not all(page.get(key) for key in ("id", "name", "access_token")):
             continue
@@ -379,7 +380,7 @@ def _save_account(
     external_id: str,
     display_name: str,
     access_token: str,
-    expires_at: datetime,
+    expires_at: datetime | None,
     platform_data: dict[str, str] | None = None,
     refresh_token: str | None = None,
 ) -> None:
