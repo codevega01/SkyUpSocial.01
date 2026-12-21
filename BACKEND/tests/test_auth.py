@@ -1,6 +1,12 @@
-from app.auth import create_access_token, hash_password, verify_password, verify_access_token
-from app.auth import AuthIdentity
 from uuid import uuid4
+
+from app.auth import (
+    AuthIdentity,
+    create_access_token,
+    hash_password,
+    verify_access_token,
+    verify_password,
+)
 
 
 def test_password_hash_round_trip() -> None:

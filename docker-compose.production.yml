@@ -1,5 +1,6 @@
 x-api-environment: &api-environment
-  APP_ENV: ${APP_ENV:?Set APP_ENV in .env.production}
+  APP_ENV: production
+  PUBLISHING_ENABLED: ${PUBLISHING_ENABLED:-false}
   DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env.production}
   JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env.production}
   TOKEN_ENCRYPTION_KEY: ${TOKEN_ENCRYPTION_KEY:?Set TOKEN_ENCRYPTION_KEY in .env.production}
@@ -65,7 +66,7 @@ services:
     restart: unless-stopped
     logging: *log-policy
     environment: *api-environment
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips=*"]
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--proxy-headers", "--forwarded-allow-ips=*"]
     depends_on:
       db:
         condition: service_healthy
@@ -86,7 +87,7 @@ services:
     environment: *api-environment
     command: ["python", "-m", "app.worker"]
     depends_on:
-      db:
+      api:
         condition: service_healthy
     volumes:
       - production_media:/app/uploads

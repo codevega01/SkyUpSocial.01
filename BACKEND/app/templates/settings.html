@@ -200,7 +200,7 @@
         method: "POST",
         json: { email, role },
       });
-      const link = `${window.location.origin}/login?invite=${encodeURIComponent(res.invite_token)}`;
+      const link = `${window.location.origin}/login?join=1#invite=${encodeURIComponent(res.invite_token)}`;
       inviteResult.textContent = `Invite link for ${res.email} (${res.role}): ${link}`;
       inviteResult.hidden = false;
       document.getElementById("invite-email").value = "";

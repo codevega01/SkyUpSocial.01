@@ -57,10 +57,12 @@
   const errorEl = document.getElementById("error");
   const submitBtn = document.getElementById("submit");
   const toggleBtn = document.getElementById("toggle");
-  const inviteToken = new URLSearchParams(window.location.search).get("invite");
+  const inviteToken = new URLSearchParams(window.location.hash.slice(1)).get("invite")
+    || new URLSearchParams(window.location.search).get("invite");
 
   if (inviteToken) {
-    subtitle.textContent = "Accept your workspace invitation by choosing a password.";
+    history.replaceState(null, "", "/login");
+    subtitle.textContent = "Enter your existing password or choose a new one if this is your first workspace.";
     document.getElementById("email").closest("label")?.setAttribute("hidden", "");
     const emailLabel = document.querySelector('label[for="email"]');
     const emailInput = document.getElementById("email");

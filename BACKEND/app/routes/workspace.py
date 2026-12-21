@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.auth import AuthIdentity, get_identity, hash_password
+from app.auth import AuthIdentity, get_identity, hash_password, verify_password
 from app.models import Membership, Tenant, User, WorkspaceInvite
 from app.routes.auth import auth_response
 from app.schemas import (
@@ -25,7 +25,9 @@ DOMAIN_PATTERN = re.compile(r"^[a-z0-9-]+(\.[a-z0-9-]+)+(/.*)?$", re.IGNORECASE)
 
 def _require_admin(identity: AuthIdentity) -> None:
     if identity.role not in {"owner", "admin"}:
-        raise HTTPException(status_code=403, detail="Only workspace admins can manage settings or members.")
+        raise HTTPException(
+            status_code=403, detail="Only workspace admins can manage settings or members."
+        )
 
 
 @router.get("/settings")
@@ -56,7 +58,9 @@ def update_settings(
     if url:
         url = re.sub(r"^https?://", "", url, flags=re.IGNORECASE).rstrip("/")
         if not DOMAIN_PATTERN.match(url):
-            raise HTTPException(status_code=422, detail="Enter a website address like www.yourbusiness.com")
+            raise HTTPException(
+                status_code=422, detail="Enter a website address like www.yourbusiness.com"
+            )
     tenant.website_url = url or None
     tenant.utm_enabled = payload.utm_enabled
     db.commit()
@@ -154,7 +158,9 @@ def remove_member(
 ) -> None:
     _require_admin(identity)
     if user_id == identity.user_id:
-        raise HTTPException(status_code=409, detail="You cannot remove yourself from the workspace.")
+        raise HTTPException(
+            status_code=409, detail="You cannot remove yourself from the workspace."
+        )
     membership = db.scalar(
         select(Membership).where(
             Membership.user_id == user_id,
@@ -176,7 +182,9 @@ def accept_invite(
     db: Session = Depends(get_db),
 ) -> AuthResponse:
     token_hash = hashlib.sha256(payload.invite_token.encode()).hexdigest()
-    invite = db.scalar(select(WorkspaceInvite).where(WorkspaceInvite.token_hash == token_hash))
+    invite = db.scalar(
+        select(WorkspaceInvite).where(WorkspaceInvite.token_hash == token_hash).with_for_update()
+    )
     if (
         invite is None
         or invite.accepted_at is not None
@@ -196,6 +204,8 @@ def accept_invite(
         user = User(email=invite.email, password_hash=password_hash)
         db.add(user)
         db.flush()
+    elif not verify_password(payload.password, user.password_hash):
+        raise HTTPException(status_code=403, detail="Enter your existing account password to join.")
 
     membership = db.scalar(
         select(Membership).where(

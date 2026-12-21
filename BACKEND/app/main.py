@@ -2,22 +2,24 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from alembic.script import ScriptDirectory
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.auth import SESSION_COOKIE_NAME
-from app.routes.posts import router as posts_router
+from app.config import is_production, validate_runtime_config
+from app.rate_limit import AuthRateLimitMiddleware
 from app.routes.auth import router as auth_router
 from app.routes.integrations import router as integrations_router
 from app.routes.media import router as media_router
 from app.routes.pages import router as pages_router
+from app.routes.posts import router as posts_router
 from app.routes.workspace import router as workspace_router
-from app.config import is_production, validate_runtime_config
-from app.rate_limit import AuthRateLimitMiddleware
 from database.session import engine
 
 
@@ -37,9 +39,9 @@ app = FastAPI(
 )
 cors_origins = [
     origin.strip()
-    for origin in os.getenv(
-        "CORS_ORIGINS", "http://localhost:5500,http://127.0.0.1:5500"
-    ).split(",")
+    for origin in os.getenv("CORS_ORIGINS", "http://localhost:5500,http://127.0.0.1:5500").split(
+        ","
+    )
     if origin.strip()
 ]
 app.add_middleware(
@@ -70,10 +72,22 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+SCHEMA_HEAD = ScriptDirectory(
+    str(Path(__file__).resolve().parents[1] / "migrations")
+).get_current_head()
+
+
 @app.get("/api/ready", tags=["health"])
 def readiness() -> dict[str, str]:
-    with engine.connect() as connection:
-        connection.execute(text("SELECT 1"))
+    try:
+        with engine.connect() as connection:
+            revision = connection.execute(
+                text("SELECT version_num FROM alembic_version")
+            ).scalar_one()
+    except SQLAlchemyError as exc:
+        raise HTTPException(503, "Database is unavailable or not migrated.") from exc
+    if revision != SCHEMA_HEAD:
+        raise HTTPException(503, "Database migrations are pending.")
     return {"status": "ready"}
 
 
@@ -95,6 +109,8 @@ async def csrf_and_security_headers(request, call_next):
                 return JSONResponse({"detail": "Origin mismatch."}, status_code=403)
 
     response = await call_next(request)
+    if not request.url.path.startswith("/static/"):
+        response.headers.setdefault("Cache-Control", "no-store")
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")

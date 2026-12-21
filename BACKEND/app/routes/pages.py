@@ -9,7 +9,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import SESSION_COOKIE_NAME, AuthIdentity, get_optional_identity
-from app.models import Membership, PlatformAccount, Post, Publication, Tenant, User, WorkspaceInvite
+from app.config import publishing_enabled
+from app.models import Membership, PlatformAccount, Post, Publication, Tenant, User
 from database.session import get_db
 
 router = APIRouter(tags=["pages"], include_in_schema=False)
@@ -51,7 +52,7 @@ def login_page(
     request: Request,
     identity: AuthIdentity | None = Depends(get_optional_identity),
 ) -> Response:
-    if identity is not None:
+    if identity is not None and not ({"join", "invite"} & request.query_params.keys()):
         return RedirectResponse("/", status_code=303)
     return templates.TemplateResponse(
         request=request,
@@ -149,7 +150,12 @@ def posts_page(
         id_key = "TIKTOK_CLIENT_KEY" if prov == "tiktok" else f"{prefix}_CLIENT_ID"
         ready = all(
             os.getenv(k)
-            for k in (id_key, f"{prefix}_CLIENT_SECRET", f"{prefix}_REDIRECT_URI", "TOKEN_ENCRYPTION_KEY")
+            for k in (
+                id_key,
+                f"{prefix}_CLIENT_SECRET",
+                f"{prefix}_REDIRECT_URI",
+                "TOKEN_ENCRYPTION_KEY",
+            )
         )
         provider_cards.append(
             {
@@ -220,7 +226,9 @@ def posts_page(
                     pub.platform == "WhatsApp Business" and pub.status == "manual_required"
                     for pub in pubs
                 ),
-                "article_url": f"/articles/{post.id}" if post.kind == "article" and post.status in {"approved", "posted"} else None,
+                "article_url": f"/articles/{post.id}"
+                if post.kind == "article" and post.status in {"approved", "posted"}
+                else None,
                 "caption": post.caption,
                 "media_url": post.media_url,
                 "media_name": post.media_name,
@@ -238,6 +246,7 @@ def posts_page(
         name="posts.html",
         context={
             "active_page": "posts",
+            "publishing_enabled": publishing_enabled(),
             "tenant": tenant,
             "provider_cards": provider_cards,
             "accounts": accounts,

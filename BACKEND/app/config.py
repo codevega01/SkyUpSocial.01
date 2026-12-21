@@ -8,6 +8,10 @@ def is_production() -> bool:
     return os.getenv("APP_ENV", "development").lower() == "production"
 
 
+def publishing_enabled() -> bool:
+    return os.getenv("PUBLISHING_ENABLED", "false" if is_production() else "true").lower() == "true"
+
+
 def _required(name: str) -> str:
     value = os.getenv(name, "").strip()
     if not value or "replace-with" in value.lower():
@@ -46,10 +50,15 @@ def validate_runtime_config() -> None:
     if urls["PUBLIC_API_BASE_URL"].path not in {"", "/"}:
         raise RuntimeError("PUBLIC_API_BASE_URL must be the HTTPS origin without a path.")
     origins = [origin.strip() for origin in _required("CORS_ORIGINS").split(",")]
-    if not origins or "*" in origins or any(
-        urlparse(origin).scheme != "https" or not urlparse(origin).hostname
-        or urlparse(origin).path not in {"", "/"}
-        for origin in origins
+    if (
+        not origins
+        or "*" in origins
+        or any(
+            urlparse(origin).scheme != "https"
+            or not urlparse(origin).hostname
+            or urlparse(origin).path not in {"", "/"}
+            for origin in origins
+        )
     ):
         raise RuntimeError("CORS_ORIGINS must contain only explicit HTTPS origins in production.")
     hosts = [host.strip() for host in _required("ALLOWED_HOSTS").split(",")]

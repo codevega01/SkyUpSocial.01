@@ -1,23 +1,21 @@
 import asyncio
-import hashlib
-import hmac
 import logging
 import os
 import time
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
 from sqlalchemy import select, update
 
 from app.models import PlatformAccount, Post, Publication
-from app.storage import tenant_media_path
-from app.token_vault import decrypt_token, encrypt_token
 from app.services.provider_tokens import refresh_access_token
+from app.storage import MEDIA_LINK_TTL, MEDIA_TYPES, media_signature, resolve_attachment
+from app.token_vault import decrypt_token, encrypt_token
 from database.session import SessionLocal
 
 logger = logging.getLogger(__name__)
+
 
 async def publish_delivery(delivery_id: UUID) -> None:
     with SessionLocal() as db:
@@ -41,16 +39,20 @@ async def publish_delivery(delivery_id: UUID) -> None:
             except ValueError:
                 account_uuid = None
             if account_uuid is not None:
-                account = db.scalar(select(PlatformAccount).where(
-                    PlatformAccount.id == account_uuid,
+                account = db.scalar(
+                    select(PlatformAccount).where(
+                        PlatformAccount.id == account_uuid,
+                        PlatformAccount.tenant_id == post.tenant_id,
+                        PlatformAccount.platform == delivery.platform,
+                    )
+                )
+        if account is None and not selected_account_id:
+            account = db.scalar(
+                select(PlatformAccount).where(
                     PlatformAccount.tenant_id == post.tenant_id,
                     PlatformAccount.platform == delivery.platform,
-                ))
-        if account is None and not selected_account_id:
-            account = db.scalar(select(PlatformAccount).where(
-                PlatformAccount.tenant_id == post.tenant_id,
-                PlatformAccount.platform == delivery.platform,
-            ))
+                )
+            )
         if account is None:
             delivery.status = "failed"
             delivery.error = f"No {delivery.platform} account is connected to this workspace."
@@ -77,7 +79,9 @@ async def publish_delivery(delivery_id: UUID) -> None:
             now = datetime.now(timezone.utc)
             if account.expires_at and account.expires_at <= now + timedelta(minutes=5):
                 if not account.refresh_token_encrypted:
-                    raise RuntimeError(f"Reconnect the {platform} account; its access token expired.")
+                    raise RuntimeError(
+                        f"Reconnect the {platform} account; its access token expired."
+                    )
                 token, refreshed, account.expires_at = await refresh_access_token(
                     platform, decrypt_token(account.refresh_token_encrypted)
                 )
@@ -92,10 +96,14 @@ async def publish_delivery(delivery_id: UUID) -> None:
             if status == "published":
                 delivery.published_at = datetime.now(timezone.utc)
             db.commit()
-            remaining = db.scalar(select(Publication).where(
-                Publication.post_id == post.id,
-                Publication.status.in_(["queued", "publishing", "failed"]),
-            ).limit(1))
+            remaining = db.scalar(
+                select(Publication)
+                .where(
+                    Publication.post_id == post.id,
+                    Publication.status.in_(["queued", "publishing", "failed"]),
+                )
+                .limit(1)
+            )
             if remaining is None:
                 post.status = "posted"
                 db.commit()
@@ -117,16 +125,8 @@ def _safe_error(error: Exception) -> str:
 
 
 def _media_file(post: dict[str, str | None]) -> tuple[str, bytes, str]:
-    parts = urlsplit(post["media_url"] or "").path.strip("/").split("/")
-    if len(parts) != 4 or parts[:2] != ["api", "media"] or parts[2] != post["tenant_id"]:
-        raise ValueError("The post media URL is invalid or belongs to another workspace.")
-    path = tenant_media_path(parts[2], parts[3])
-    if path is None:
-        raise ValueError("The uploaded post media could not be found.")
-    content_type = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".mp4": "video/mp4", ".webm": "video/webm"}.get(path.suffix.lower())
-    if content_type is None:
-        raise ValueError("The media type is not supported for publishing.")
-    return path.name, path.read_bytes(), content_type
+    path = resolve_attachment(post["tenant_id"] or "", post["media_url"] or "")
+    return path.name, path.read_bytes(), MEDIA_TYPES[path.suffix]
 
 
 def _public_media_url(post: dict[str, str | None]) -> str:
@@ -134,24 +134,34 @@ def _public_media_url(post: dict[str, str | None]) -> str:
     secret = os.getenv("MEDIA_SIGNING_SECRET", "")
     if not base or not secret:
         raise ValueError("Instagram publishing needs PUBLIC_API_BASE_URL and MEDIA_SIGNING_SECRET.")
-    parts = urlsplit(post["media_url"] or "").path.strip("/").split("/")
-    if len(parts) != 4 or parts[:2] != ["api", "media"] or parts[2] != post["tenant_id"]:
-        raise ValueError("The post media URL is invalid or belongs to another workspace.")
-    expires = str(int(time.time()) + 3600)
-    message = f"{parts[2]}/{parts[3]}:{expires}".encode()
-    signature = hmac.new(secret.encode(), message, hashlib.sha256).hexdigest()
-    return f"{base}/api/media/public/{parts[2]}/{parts[3]}?expires={expires}&signature={signature}"
+    tenant_id = post["tenant_id"] or ""
+    path = resolve_attachment(tenant_id, post["media_url"] or "")
+    expires = int(time.time()) + MEDIA_LINK_TTL
+    signature = media_signature(secret, tenant_id, path.name, expires)
+    return (
+        f"{base}/api/media/public/{tenant_id}/{path.name}?expires={expires}&signature={signature}"
+    )
 
 
-async def _publish(platform: str, account_id: str, token: str, post: dict[str, str | None]) -> tuple[str, str | None, str | None]:
+async def _publish(
+    platform: str, account_id: str, token: str, post: dict[str, str | None]
+) -> tuple[str, str | None, str | None]:
     if platform == "WhatsApp Business":
-        return "manual_required", None, "Open WhatsApp on your phone and publish this status manually."
+        return (
+            "manual_required",
+            None,
+            "Open WhatsApp on your phone and publish this status manually.",
+        )
     if platform == "TikTok":
         return await _publish_tiktok(token, post)
     if platform in {"X", "LinkedIn"}:
         if post["media_name"]:
             raise ValueError(f"{platform} publishing currently supports text posts only.")
-        return "published", await _publish_text(platform, account_id, token, post["caption"] or ""), None
+        return (
+            "published",
+            await _publish_text(platform, account_id, token, post["caption"] or ""),
+            None,
+        )
     if platform not in {"Facebook", "Instagram"}:
         raise ValueError(f"Publishing to {platform} is not supported.")
     version = os.getenv("META_GRAPH_API_VERSION", "v27.0")
@@ -167,17 +177,34 @@ async def _publish(platform: str, account_id: str, token: str, post: dict[str, s
 async def _publish_text(platform: str, account_id: str, token: str, caption: str) -> str:
     async with httpx.AsyncClient(timeout=30) as client:
         if platform == "X":
-            response = await client.post("https://api.x.com/2/tweets", headers={
-                "Authorization": f"Bearer {token}"}, json={"text": caption})
+            response = await client.post(
+                "https://api.x.com/2/tweets",
+                headers={"Authorization": f"Bearer {token}"},
+                json={"text": caption},
+            )
             response.raise_for_status()
             return str(response.json()["data"]["id"])
-        response = await client.post("https://api.linkedin.com/rest/posts", headers={
-            "Authorization": f"Bearer {token}", "Linkedin-Version": os.getenv("LINKEDIN_API_VERSION", "202612"),
-            "X-Restli-Protocol-Version": "2.0.0", "Content-Type": "application/json"}, json={
-                "author": f"urn:li:person:{account_id}", "commentary": caption,
-                "visibility": "PUBLIC", "distribution": {"feedDistribution": "MAIN_FEED",
-                "targetEntities": [], "thirdPartyDistributionChannels": []},
-                "lifecycleState": "PUBLISHED", "isReshareDisabledByAuthor": False})
+        response = await client.post(
+            "https://api.linkedin.com/rest/posts",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Linkedin-Version": os.getenv("LINKEDIN_API_VERSION", "202612"),
+                "X-Restli-Protocol-Version": "2.0.0",
+                "Content-Type": "application/json",
+            },
+            json={
+                "author": f"urn:li:person:{account_id}",
+                "commentary": caption,
+                "visibility": "PUBLIC",
+                "distribution": {
+                    "feedDistribution": "MAIN_FEED",
+                    "targetEntities": [],
+                    "thirdPartyDistributionChannels": [],
+                },
+                "lifecycleState": "PUBLISHED",
+                "isReshareDisabledByAuthor": False,
+            },
+        )
         response.raise_for_status()
         return response.headers.get("x-restli-id", "")
 
@@ -191,34 +218,58 @@ async def _publish_tiktok(token: str, post: dict[str, str | None]) -> tuple[str,
     chunk_size = min(len(media), 10 * 1024 * 1024)
     headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
     async with httpx.AsyncClient(timeout=60) as client:
-        init = await client.post("https://open.tiktokapis.com/v2/post/publish/inbox/video/init/",
-            headers=headers, json={"post_info": {"title": post["caption"] or ""},
-                "source_info": {"source": "FILE_UPLOAD", "video_size": len(media),
-                    "chunk_size": chunk_size, "total_chunk_count": (len(media) + chunk_size - 1) // chunk_size}})
+        init = await client.post(
+            "https://open.tiktokapis.com/v2/post/publish/inbox/video/init/",
+            headers=headers,
+            json={
+                "post_info": {"title": post["caption"] or ""},
+                "source_info": {
+                    "source": "FILE_UPLOAD",
+                    "video_size": len(media),
+                    "chunk_size": chunk_size,
+                    "total_chunk_count": (len(media) + chunk_size - 1) // chunk_size,
+                },
+            },
+        )
         init.raise_for_status()
         data = init.json().get("data", {})
         upload_url, publish_id = data.get("upload_url"), data.get("publish_id")
         if not upload_url or not publish_id:
             raise ValueError("TikTok did not return an upload destination.")
         for start in range(0, len(media), chunk_size):
-            chunk = media[start:start + chunk_size]
+            chunk = media[start : start + chunk_size]
             end = start + len(chunk) - 1
-            response = await client.put(upload_url, content=chunk, headers={
-                "Content-Type": "video/mp4", "Content-Length": str(len(chunk)),
-                "Content-Range": f"bytes {start}-{end}/{len(media)}"})
+            response = await client.put(
+                upload_url,
+                content=chunk,
+                headers={
+                    "Content-Type": "video/mp4",
+                    "Content-Length": str(len(chunk)),
+                    "Content-Range": f"bytes {start}-{end}/{len(media)}",
+                },
+            )
             response.raise_for_status()
-    return "draft_sent", str(publish_id), "Video sent to your TikTok inbox. Finish publishing in the TikTok app."
+    return (
+        "draft_sent",
+        str(publish_id),
+        "Video sent to your TikTok inbox. Finish publishing in the TikTok app.",
+    )
 
 
 async def _publish_facebook(client, base: str, account_id: str, token: str, post: dict) -> str:
     params = {"access_token": token}
     if not post["media_name"]:
-        response = await client.post(f"{base}/{account_id}/feed", params=params, data={"message": post["caption"]})
+        response = await client.post(
+            f"{base}/{account_id}/feed", params=params, data={"message": post["caption"]}
+        )
     else:
         filename, media, content_type = _media_file(post)
-        endpoint, field = ("photos", "caption") if post["media_kind"] == "photo" else ("videos", "description")
+        endpoint, field = (
+            ("photos", "caption") if post["media_kind"] == "photo" else ("videos", "description")
+        )
         response = await client.post(
-            f"{base}/{account_id}/{endpoint}", params=params,
+            f"{base}/{account_id}/{endpoint}",
+            params=params,
             data={field: post["caption"]},
             files={"source": (filename, media, content_type)},
         )
@@ -242,9 +293,12 @@ async def _publish_instagram(client, base: str, account_id: str, token: str, pos
 
     if post["media_kind"] == "video":
         for _ in range(30):
-            status = _graph_result(await client.get(
-                f"{base}/{container_id}", params={"fields": "status_code", "access_token": token}
-            ))
+            status = _graph_result(
+                await client.get(
+                    f"{base}/{container_id}",
+                    params={"fields": "status_code", "access_token": token},
+                )
+            )
             if status.get("status_code") == "FINISHED":
                 break
             if status.get("status_code") in {"ERROR", "EXPIRED"}:
@@ -253,10 +307,12 @@ async def _publish_instagram(client, base: str, account_id: str, token: str, pos
         else:
             raise ValueError("Instagram is still processing the Reel; retry after a few minutes.")
 
-    result = _graph_result(await client.post(
-        f"{base}/{account_id}/media_publish",
-        params={"creation_id": container_id, "access_token": token},
-    ))
+    result = _graph_result(
+        await client.post(
+            f"{base}/{account_id}/media_publish",
+            params={"creation_id": container_id, "access_token": token},
+        )
+    )
     return str(result["id"])
 
 
@@ -287,17 +343,21 @@ def run_due_posts() -> int:
             )
         )
         db.commit()
-        posts = db.scalars(select(Post).where(
-            Post.status == "approved",
-            (Post.scheduled_at.is_(None)) | (Post.scheduled_at <= now),
-        )).all()
+        posts = db.scalars(
+            select(Post).where(
+                Post.status == "approved",
+                (Post.scheduled_at.is_(None)) | (Post.scheduled_at <= now),
+            )
+        ).all()
         delivery_ids = []
         for post in posts:
             for platform in post.platforms:
-                existing = db.scalar(select(Publication).where(
-                    Publication.post_id == post.id,
-                    Publication.platform == platform,
-                ))
+                existing = db.scalar(
+                    select(Publication).where(
+                        Publication.post_id == post.id,
+                        Publication.platform == platform,
+                    )
+                )
                 if existing is None:
                     delivery = Publication(post_id=post.id, platform=platform)
                     db.add(delivery)

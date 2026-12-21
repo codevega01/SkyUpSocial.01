@@ -17,7 +17,6 @@ from sqlalchemy.orm import Session
 from app.models import Membership, User
 from database.session import get_db
 
-
 bearer_scheme = HTTPBearer(auto_error=False)
 SESSION_COOKIE_NAME = "sky_session"
 
@@ -53,9 +52,7 @@ def verify_password(password: str, encoded: str) -> bool:
         iterations = int(iterations_text)
         salt = _b64decode(salt_text)
         expected = _b64decode(digest_text)
-        actual = hashlib.pbkdf2_hmac(
-            "sha256", password.encode("utf-8"), salt, iterations
-        )
+        actual = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
         return hmac.compare_digest(actual, expected)
     except (ValueError, TypeError):
         return False
@@ -69,9 +66,7 @@ def _jwt_secret() -> str:
 
 
 def create_access_token(identity: AuthIdentity, expires_in: int = 60 * 60 * 8) -> str:
-    header = _b64encode(
-        json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode()
-    )
+    header = _b64encode(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode())
     payload = _b64encode(
         json.dumps(
             {
@@ -84,9 +79,7 @@ def create_access_token(identity: AuthIdentity, expires_in: int = 60 * 60 * 8) -
         ).encode()
     )
     signing_input = f"{header}.{payload}".encode("ascii")
-    signature = hmac.new(
-        _jwt_secret().encode("utf-8"), signing_input, hashlib.sha256
-    ).digest()
+    signature = hmac.new(_jwt_secret().encode("utf-8"), signing_input, hashlib.sha256).digest()
     return f"{header}.{payload}.{_b64encode(signature)}"
 
 
@@ -97,9 +90,7 @@ def verify_access_token(token: str) -> AuthIdentity:
         if not isinstance(header_data, dict) or header_data.get("alg") != "HS256":
             raise ValueError("Unsupported token algorithm")
         signing_input = f"{header}.{payload}".encode("ascii")
-        expected = hmac.new(
-            _jwt_secret().encode("utf-8"), signing_input, hashlib.sha256
-        ).digest()
+        expected = hmac.new(_jwt_secret().encode("utf-8"), signing_input, hashlib.sha256).digest()
         if not hmac.compare_digest(expected, _b64decode(signature)):
             raise ValueError("Invalid signature")
         claims = json.loads(_b64decode(payload))
@@ -110,11 +101,18 @@ def verify_access_token(token: str) -> AuthIdentity:
             tenant_id=UUID(claims["tenant_id"]),
             role=str(claims["role"]),
         )
-    except (ValueError, KeyError, TypeError, binascii.Error, json.JSONDecodeError, UnicodeDecodeError):
+    except (
+        ValueError,
+        KeyError,
+        TypeError,
+        binascii.Error,
+        json.JSONDecodeError,
+        UnicodeDecodeError,
+    ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired authentication token.",
-        )
+        ) from None
 
 
 def _resolve_token_identity(token: str, db: Session) -> AuthIdentity:

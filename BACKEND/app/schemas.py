@@ -4,7 +4,6 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-
 Platform = Literal[
     "TikTok",
     "Facebook",
@@ -17,7 +16,7 @@ PostKind = Literal["post", "article"]
 PostStatus = Literal["pending_approval", "approved", "rejected", "posted"]
 
 
-class PostSubmission(BaseModel):
+class PostFields(BaseModel):
     caption: str = Field(max_length=5000)
     kind: PostKind = "post"
     article_title: str | None = Field(default=None, max_length=255)
@@ -30,7 +29,7 @@ class PostSubmission(BaseModel):
     platform_options: dict[str, str] = Field(default_factory=dict)
 
     @model_validator(mode="after")
-    def require_content(self) -> "PostSubmission":
+    def require_content(self) -> "PostFields":
         if not self.caption.strip() and not self.media_name:
             raise ValueError("A caption or media attachment is required.")
         if self.kind == "article":
@@ -57,11 +56,16 @@ class PostSubmission(BaseModel):
             raise ValueError("TikTok requires an MP4 video.")
         if self.media_name and {"X", "LinkedIn"}.intersection(self.platforms):
             raise ValueError("X and LinkedIn currently accept text-only posts.")
-        if self.scheduled_at is not None:
-            if self.scheduled_at.tzinfo is None:
-                raise ValueError("scheduled_at must include a timezone.")
-            if self.scheduled_at <= datetime.now(timezone.utc):
-                raise ValueError("scheduled_at must be in the future.")
+        if self.scheduled_at is not None and self.scheduled_at.tzinfo is None:
+            raise ValueError("scheduled_at must include a timezone.")
+        return self
+
+
+class PostSubmission(PostFields):
+    @model_validator(mode="after")
+    def require_future_schedule(self) -> "PostSubmission":
+        if self.scheduled_at is not None and self.scheduled_at <= datetime.now(timezone.utc):
+            raise ValueError("scheduled_at must be in the future.")
         return self
 
 
@@ -78,7 +82,7 @@ class PublicationSummary(BaseModel):
     published_at: datetime | None = None
 
 
-class PostRecord(PostSubmission):
+class PostRecord(PostFields):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
@@ -88,14 +92,14 @@ class PostRecord(PostSubmission):
 
 
 class RegisterRequest(BaseModel):
-    tenant_name: str = Field(min_length=2, max_length=255)
-    email: str = Field(min_length=3, max_length=320)
+    tenant_name: str = Field(min_length=2, max_length=255, pattern=r"^\S(?:.*\S)$")
+    email: str = Field(min_length=3, max_length=320, pattern=r"^[^@\s]+@[^@\s]+[.][^@\s]+$")
     password: str = Field(min_length=12, max_length=128)
     invite_code: str | None = Field(default=None, min_length=1, max_length=255)
 
 
 class LoginRequest(BaseModel):
-    email: str = Field(min_length=3, max_length=320)
+    email: str = Field(min_length=3, max_length=320, pattern=r"^[^@\s]+@[^@\s]+[.][^@\s]+$")
     password: str = Field(min_length=1, max_length=128)
 
 
@@ -124,11 +128,10 @@ class WorkspaceSettingsUpdate(BaseModel):
 
 
 class WorkspaceInviteCreate(BaseModel):
-    email: str = Field(min_length=3, max_length=320)
+    email: str = Field(min_length=3, max_length=320, pattern=r"^[^@\s]+@[^@\s]+[.][^@\s]+$")
     role: Literal["admin", "member"] = "member"
 
 
 class AcceptInviteRequest(BaseModel):
     invite_token: str = Field(min_length=16, max_length=255)
     password: str = Field(min_length=12, max_length=128)
-

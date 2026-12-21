@@ -20,7 +20,6 @@ from app.models import Membership, Tenant, User
 from app.schemas import AuthResponse, LoginRequest, RegisterRequest, TenantSummary, UserSummary
 from database.session import get_db
 
-
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 SLUG_PATTERN = re.compile(r"[^a-z0-9]+")
 
@@ -32,7 +31,7 @@ def auth_config() -> dict[str, bool]:
 
 def tenant_slug(name: str) -> str:
     slug = SLUG_PATTERN.sub("-", name.lower()).strip("-")
-    return slug or f"tenant-{uuid4().hex[:8]}"
+    return slug[:93].rstrip("-") or f"tenant-{uuid4().hex[:8]}"
 
 
 def set_session_cookie(response: Response, access_token: str) -> None:
@@ -68,7 +67,9 @@ def register(
     db: Session = Depends(get_db),
 ) -> AuthResponse:
     invite_code = os.getenv("REGISTRATION_INVITE_CODE")
-    if invite_code and not hmac.compare_digest(payload.invite_code or "", invite_code):
+    if invite_code and not hmac.compare_digest(
+        (payload.invite_code or "").encode(), invite_code.encode()
+    ):
         raise HTTPException(status_code=403, detail="A valid pilot invite code is required.")
     email = payload.email.strip().lower()
     if db.scalar(select(User).where(User.email == email)) is not None:
@@ -124,7 +125,9 @@ def logout(response: Response) -> None:
 
 
 @router.get("/me", response_model=AuthResponse)
-def me(identity: AuthIdentity = Depends(get_identity), db: Session = Depends(get_db)) -> AuthResponse:
+def me(
+    identity: AuthIdentity = Depends(get_identity), db: Session = Depends(get_db)
+) -> AuthResponse:
     user = db.get(User, identity.user_id)
     tenant = db.get(Tenant, identity.tenant_id)
     if user is None or tenant is None:

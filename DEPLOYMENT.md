@@ -42,13 +42,31 @@ The production API refuses to start when critical secrets, HTTPS URLs, allowed
 hosts, or the pilot invite code are missing or invalid. Account creation requires
 the invite code. Give it only to pilot participants through a separate channel.
 
+## Before inviting testers
+
+Keep PUBLISHING_ENABLED=false for the first cohort. The worker stays idle and
+approval and retry requests are blocked. Recreate both API and worker when
+changing this setting. Stop any older workers before upgrading. Previously
+approved posts may publish when the worker is enabled. Review those posts first.
+
+Use an isolated database and dedicated test accounts. Confirm HTTPS, secure
+cookies, invite acceptance, logout, workspace isolation, uploads and deletion
+on the actual pilot domain. Test a backup restore on a separate host. Give
+participants a support contact, explain who can see their uploads, and agree
+on data deletion dates. Use synthetic content until these checks pass.
+
+Before enabling live publishing, verify each configured provider with a
+dedicated test account and explicit permission to publish. To pause delivery,
+stop the worker, set PUBLISHING_ENABLED=false and recreate the services.
+Check the provider for in-flight posts before retrying them.
+
 ## Start the pilot
 
 Back up any existing database before applying migrations. From the repository root:
 
 ```sh
 docker compose --env-file .env.production -f docker-compose.production.yml up -d db
-docker compose --env-file .env.production -f docker-compose.production.yml --profile tools run --rm migrate
+docker compose --env-file .env.production -f docker-compose.production.yml --profile tools run --build --rm migrate
 docker compose --env-file .env.production -f docker-compose.production.yml up --build -d
 ```
 

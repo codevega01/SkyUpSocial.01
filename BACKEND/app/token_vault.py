@@ -21,4 +21,6 @@ def decrypt_token(token: str) -> str:
     try:
         return _cipher().decrypt(token.encode("ascii")).decode("utf-8")
     except (InvalidToken, ValueError, UnicodeEncodeError) as error:
-        raise RuntimeError("Stored platform token cannot be decrypted; check TOKEN_ENCRYPTION_KEY.") from error
+        raise RuntimeError(
+            "Stored platform token cannot be decrypted; check TOKEN_ENCRYPTION_KEY."
+        ) from error

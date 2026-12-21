@@ -13,5 +13,8 @@
 		-Server
 		Content-Security-Policy "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
 	}
+	request_body {
+		max_size 27MB
+	}
 	reverse_proxy api:8000
 }

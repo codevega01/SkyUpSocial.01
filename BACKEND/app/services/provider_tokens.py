@@ -3,7 +3,6 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 
-
 TOKEN_ENDPOINTS = {
     "LinkedIn": "https://www.linkedin.com/oauth/v2/accessToken",
     "X": "https://api.x.com/2/oauth2/token",
@@ -11,7 +10,9 @@ TOKEN_ENDPOINTS = {
 }
 
 
-async def refresh_access_token(platform: str, refresh_token: str) -> tuple[str, str | None, datetime]:
+async def refresh_access_token(
+    platform: str, refresh_token: str
+) -> tuple[str, str | None, datetime]:
     endpoint = TOKEN_ENDPOINTS.get(platform)
     prefix = {"LinkedIn": "LINKEDIN", "X": "X", "TikTok": "TIKTOK"}.get(platform)
     client_id_key = "TIKTOK_CLIENT_KEY" if platform == "TikTok" else f"{prefix}_CLIENT_ID"
@@ -39,6 +40,8 @@ async def refresh_access_token(platform: str, refresh_token: str) -> tuple[str, 
         result = result.get("data", result)
     access_token = result.get("access_token")
     if not access_token:
-        raise RuntimeError(f"Reconnect the {platform} account; the provider did not renew its token.")
+        raise RuntimeError(
+            f"Reconnect the {platform} account; the provider did not renew its token."
+        )
     expires_at = datetime.now(timezone.utc) + timedelta(seconds=int(result.get("expires_in", 3600)))
     return access_token, result.get("refresh_token"), expires_at

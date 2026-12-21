@@ -2,6 +2,9 @@
 {% block title %}Posts and accounts - SKYUPSOCIAL{% endblock %}
 {% block content %}
 <h1>Posts and accounts</h1>
+{% if not publishing_enabled %}
+<p class="card" role="status">Pilot mode. You can draft and review posts. Publishing is turned off.</p>
+{% endif %}
 
 <div class="card">
   <h2>Connected accounts</h2>
@@ -89,11 +92,11 @@
           {% endif %}
           {% if r.can_review %}
           <div style="display:flex;gap:6px;margin-top:6px">
-            <button type="button" class="btn sm review-btn" data-post-id="{{ r.id }}" data-status="approved">Approve</button>
+            <button type="button" class="btn sm review-btn" data-post-id="{{ r.id }}" data-status="approved" {% if not publishing_enabled %}disabled{% endif %}>Approve</button>
             <button type="button" class="btn sm review-btn" data-post-id="{{ r.id }}" data-status="rejected">Reject</button>
           </div>
           {% endif %}
-          {% if r.can_retry %}
+          {% if r.can_retry and publishing_enabled %}
           <button type="button" class="btn sm retry-btn" style="margin-top:6px" data-post-id="{{ r.id }}">Retry failed</button>
           {% endif %}
           {% if r.article_url %}
