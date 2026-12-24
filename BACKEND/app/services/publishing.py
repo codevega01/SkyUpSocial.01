@@ -8,6 +8,7 @@ from uuid import UUID
 import httpx
 from sqlalchemy import select, update
 
+from app.config import publishing_enabled
 from app.models import PlatformAccount, Post, Publication
 from app.services.provider_tokens import refresh_access_token
 from app.storage import MEDIA_LINK_TTL, MEDIA_TYPES, media_signature, resolve_attachment
@@ -18,10 +19,20 @@ logger = logging.getLogger(__name__)
 
 
 async def publish_delivery(delivery_id: UUID) -> None:
+    if not publishing_enabled():
+        return
     with SessionLocal() as db:
+        due = select(Post.id).where(
+            Post.status == "approved",
+            Post.scheduled_at.is_(None) | (Post.scheduled_at <= datetime.now(timezone.utc)),
+        )
         claimed = db.execute(
             update(Publication)
-            .where(Publication.id == delivery_id, Publication.status == "queued")
+            .where(
+                Publication.id == delivery_id,
+                Publication.status == "queued",
+                Publication.post_id.in_(due),
+            )
             .values(status="publishing", attempts=Publication.attempts + 1)
         )
         if not claimed.rowcount:
@@ -30,6 +41,11 @@ async def publish_delivery(delivery_id: UUID) -> None:
         delivery = db.get(Publication, delivery_id)
         post = db.get(Post, delivery.post_id) if delivery else None
         if not delivery or not post:
+            return
+        if delivery.platform == "WhatsApp Business":
+            delivery.status = "manual_required"
+            delivery.error = "Open WhatsApp on your phone and publish this status manually."
+            db.commit()
             return
         account = None
         selected_account_id = (post.platform_options or {}).get(delivery.platform)
@@ -100,7 +116,7 @@ async def publish_delivery(delivery_id: UUID) -> None:
                 select(Publication)
                 .where(
                     Publication.post_id == post.id,
-                    Publication.status.in_(["queued", "publishing", "failed"]),
+                    Publication.status != "published",
                 )
                 .limit(1)
             )
@@ -146,12 +162,6 @@ def _public_media_url(post: dict[str, str | None]) -> str:
 async def _publish(
     platform: str, account_id: str, token: str, post: dict[str, str | None]
 ) -> tuple[str, str | None, str | None]:
-    if platform == "WhatsApp Business":
-        return (
-            "manual_required",
-            None,
-            "Open WhatsApp on your phone and publish this status manually.",
-        )
     if platform == "TikTok":
         return await _publish_tiktok(token, post)
     if platform in {"X", "LinkedIn"}:
@@ -328,6 +338,8 @@ def _graph_result(response: httpx.Response) -> dict:
 
 
 def run_due_posts() -> int:
+    if not publishing_enabled():
+        return 0
     with SessionLocal() as db:
         now = datetime.now(timezone.utc)
         db.execute(

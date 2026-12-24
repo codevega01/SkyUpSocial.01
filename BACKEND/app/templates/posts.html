@@ -90,6 +90,11 @@
             data-media-url="{{ r.media_url or '' }}"
             data-media-name="{{ r.media_name or '' }}">Share to WhatsApp</button>
           {% endif %}
+          {% for pub in r.manual %}
+          <button type="button" class="btn sm confirm-btn" data-post-id="{{ r.id }}"
+            data-delivery="{{ pub.id }}" data-platform="{{ pub.platform }}">
+            Confirm posted on {{ pub.platform }}</button>
+          {% endfor %}
           {% if r.can_review %}
           <div style="display:flex;gap:6px;margin-top:6px">
             <button type="button" class="btn sm review-btn" data-post-id="{{ r.id }}" data-status="approved" {% if not publishing_enabled %}disabled{% endif %}>Approve</button>
@@ -153,6 +158,20 @@
           method: "PATCH",
           json: { status: btn.dataset.status },
         });
+        window.location.reload();
+      } catch (err) {
+        postError.textContent = err.message;
+        postError.hidden = false;
+      }
+    });
+  });
+
+  document.querySelectorAll(".confirm-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!window.confirm("Have you finished publishing this post on " + btn.dataset.platform + "?")) return;
+      try {
+        await SkyApp.request("/api/posts/" + btn.dataset.postId +
+          "/publications/" + btn.dataset.delivery + "/confirm", { method: "POST" });
         window.location.reload();
       } catch (err) {
         postError.textContent = err.message;

@@ -147,6 +147,40 @@ def list_publications(
     ]
 
 
+@router.post("/{post_id}/publications/{publication_id}/confirm", status_code=204)
+def confirm_manual_publication(
+    post_id: UUID,
+    publication_id: UUID,
+    db: Session = Depends(get_db),
+    identity: AuthIdentity = Depends(get_identity),
+):
+    if identity.role not in {"owner", "admin"}:
+        raise HTTPException(403, "Only owners and admins can confirm publishing.")
+    post = _tenant_post(db, identity, post_id)
+    if post.status not in {"approved", "posted"}:
+        raise HTTPException(409, "This post has not been approved.")
+    result = db.execute(
+        update(Publication)
+        .where(
+            Publication.id == publication_id,
+            Publication.post_id == post.id,
+            Publication.status.in_(["manual_required", "draft_sent"]),
+        )
+        .values(status="published", published_at=datetime.now(timezone.utc), error=None)
+    )
+    if not result.rowcount:
+        raise HTTPException(409, "This delivery is not waiting for confirmation.")
+    db.commit()
+    remaining = db.scalar(
+        select(Publication.id).where(
+            Publication.post_id == post.id, Publication.status != "published"
+        )
+    )
+    if remaining is None:
+        post.status = "posted"
+        db.commit()
+
+
 @router.post("/{post_id}/publications/retry", status_code=202)
 def retry_publications(
     post_id: UUID,

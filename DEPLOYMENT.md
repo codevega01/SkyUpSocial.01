@@ -5,6 +5,28 @@ It uses Docker Compose, Caddy-managed HTTPS, a private PostgreSQL service, one A
 process (including auth throttling), one publishing worker, and persistent upload and
 database volumes.
 
+## Assisted setup
+
+Run these commands from the repository root with the backend Python environment
+activated. Use your own DNS hostname and operations email in place of the samples.
+
+```sh
+python scripts/prepare_pilot.py --init --domain social.yourdomain.org --email ops@yourdomain.org
+python scripts/prepare_pilot.py --require-meta
+docker compose --env-file .env.production -f docker-compose.production.yml config --quiet
+```
+
+The first command creates the private file if needed, fills blank secrets, and
+updates the single-domain URLs for all providers. Existing keys and the publishing
+switch are preserved. Keep one authoritative copy of the keys for each deployment.
+Register the printed Meta callback in your app and enter META_APP_ID and
+META_APP_SECRET directly in the private file before running the second command.
+It checks local settings only. Follow the deployment steps below and then run
+`python scripts/prepare_pilot.py --verify-site` to check the public HTTPS endpoint.
+
+On Windows, run `.\scripts\test-pilot.ps1` with Docker and BACKEND/.venv available
+to exercise the migrations, pilot and simulated Meta workflow in a disposable database.
+
 ## Before the first deploy
 
 Use a supported Linux VPS with Docker Engine and the Compose plugin. Point the domain
@@ -13,7 +35,7 @@ and any needed subdomain at the VPS public IP. Allow inbound TCP 80 and 443 (and
 restricted to your administration IPs. Ensure the VPS has enough disk for uploads,
 PostgreSQL, and backups.
 
-From the repository root, copy `.env.production.example` to `.env.production`. Set
+For manual setup only, copy `.env.production.example` to a new `.env.production`. Set
 the domain, operations email, and every secret. Generate fresh values on the VPS:
 
 ```sh

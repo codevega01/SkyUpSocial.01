@@ -72,6 +72,8 @@ async def test_pilot(monkeypatch, tmp_path):
             assert result.headers["cache-control"] == "no-store"
         for path in ["/", "/settings", "/posts", "/login?join=1"]:
             assert (await owner.get(path)).status_code == 200
+        with monkeypatch.context() as patch:
+            await exercise_meta(owner, other, sessions, patch)
         payload = {"caption": "Pilot draft", "platforms": ["Facebook"]}
         response = await owner.post("/api/posts", json=payload)
         assert response.status_code == 201
@@ -102,3 +104,90 @@ async def test_pilot(monkeypatch, tmp_path):
             )
             assert result.status_code == status
     test_engine.dispose()
+
+
+async def exercise_meta(owner, other, sessions, patch):
+    import asyncio
+    from urllib.parse import parse_qs, urlparse
+
+    from app.services import publishing
+
+    patch.setenv("META_APP_ID", "123")
+    patch.setenv("META_APP_SECRET", "test-only")
+    callback = "https://pilot.test/api/integrations/meta/callback"
+    patch.setenv("META_REDIRECT_URI", callback)
+    patch.setenv("PUBLISHING_ENABLED", "true")
+    patch.setattr(publishing, "SessionLocal", sessions)
+    calls = []
+    links = []
+
+    def graph(request):
+        assert request.url.host == "graph.facebook.com"
+        endpoint = request.url.path.split("/", 2)[2]
+        calls.append(endpoint)
+        if endpoint == "oauth/access_token":
+            return httpx.Response(200, json={"access_token": "fake-user-token"})
+        if endpoint == "me/accounts":
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "id": "100",
+                            "name": "Test page",
+                            "access_token": "fake-page-token",
+                            "instagram_business_account": {"id": "200", "username": "test"},
+                        }
+                    ]
+                },
+            )
+        assert request.method == "POST"
+        assert request.url.params["access_token"] == "fake-page-token"
+        if endpoint == "100/photos":
+            assert b"photo data" in request.content
+        elif endpoint == "200/media":
+            links.append(request.url.params["image_url"])
+        else:
+            assert endpoint == "200/media_publish"
+            assert request.url.params["creation_id"] == "200/media"
+        return httpx.Response(200, json={"id": endpoint})
+
+    client = httpx.AsyncClient
+    patch.setattr(
+        httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(graph), **kw)
+    )
+    result = await owner.get("/api/integrations/meta/authorize")
+    query = parse_qs(urlparse(result.json()["authorization_url"]).query)
+    assert query["redirect_uri"] == [callback]
+    params = {"state": query["state"][0], "code": "local"}
+    response = await owner.get(callback, params=params)
+    assert "connected" in response.headers["location"]
+    replay = await owner.get(callback, params=params)
+    assert "error" in replay.headers["location"]
+    accounts = "/api/integrations/accounts"
+    assert (await other.get(accounts)).json()["accounts"] == []
+    connected = (await owner.get(accounts)).json()["accounts"]
+    assert {item["platform"] for item in connected} == {"Facebook", "Instagram"}
+    upload = await owner.post(
+        "/api/media/upload", files={"file": ("photo.jpg", b"photo data", "image/jpeg")}
+    )
+    assert upload.status_code == 200
+    response = await owner.post(
+        "/api/posts",
+        json={
+            **upload.json(),
+            "caption": "Test",
+            "platforms": ["Facebook", "Instagram"],
+            "platform_options": {item["platform"]: item["id"] for item in connected},
+        },
+    )
+    assert response.status_code == 201, response.text
+    path = "/api/posts/" + response.json()["id"]
+    assert (await owner.patch(path + "/status", json={"status": "approved"})).status_code == 200
+    assert await asyncio.to_thread(publishing.run_due_posts) == 2
+    assert await asyncio.to_thread(publishing.run_due_posts) == 0
+    assert (await owner.get(path)).json()["status"] == "posted"
+    assert (await other.get(links[0])).content == b"photo data"
+    assert sorted(calls) == sorted(
+        ["oauth/access_token"] * 2 + ["me/accounts", "100/photos", "200/media", "200/media_publish"]
+    )

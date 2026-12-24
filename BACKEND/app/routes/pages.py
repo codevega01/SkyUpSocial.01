@@ -203,6 +203,9 @@ def posts_page(
                 part += f" ({pub.error})"
             detail_parts.append(part)
         status_label, status_class = STATUS_LABELS.get(post.status, ("Unknown", "g"))
+        manual = [pub for pub in pubs if pub.status in {"manual_required", "draft_sent"}]
+        if manual:
+            status_label = "Awaiting manual posting"
         when_dt = post.scheduled_at or post.created_at
         when_prefix = "Scheduled: " if post.scheduled_at else ""
         rows.append(
@@ -220,6 +223,7 @@ def posts_page(
                 "when": f"{when_prefix}{when_dt.strftime('%Y-%m-%d %H:%M UTC')}",
                 "can_review": can_review and post.status == "pending_approval",
                 "can_retry": can_review and any(pub.status == "failed" for pub in pubs),
+                "manual": manual if can_review else [],
                 "can_delete": (can_review or post.created_by == auth.user_id)
                 and not any(pub.status == "publishing" for pub in pubs),
                 "can_share": any(
